@@ -33,6 +33,9 @@ else()
 endif()
 
 option(ENABLE_GUI_TARGETS "Enable building GUI targets" ON)
+# Qt: the desktop browser window. Wayland: the native touch frontend for Linux phones (UI/Wayland).
+set(LADYBIRD_GUI_FRAMEWORK "Qt" CACHE STRING "The UI framework of the browser (Qt or Wayland)")
+set_property(CACHE LADYBIRD_GUI_FRAMEWORK PROPERTY STRINGS Qt Wayland)
 option(LADYBIRD_BUILD_QT "Build and bundle Qt with vcpkg on Linux" OFF)
 option(ENABLE_INSTALL_HEADERS "Enable installing headers" ON)
 option(ENABLE_INSTALL_FREEDESKTOP_FILES "Enable installing .desktop and .service files" ${freedesktop_files_default})
