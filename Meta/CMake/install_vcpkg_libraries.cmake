@@ -30,12 +30,19 @@ function(ladybird_install_vcpkg_libraries dependency_set)
         set(system_library_regexes "^/usr/lib/" "^/System/")
     endif()
 
+    # Cross-compiled binaries link the target's system libraries, which only the sysroot has. They resolve there and
+    # are then excluded like any other library that is not from vcpkg.
+    set(search_directories "${vcpkg_library_dir}")
+    if (CMAKE_CROSSCOMPILING AND CMAKE_SYSROOT)
+        list(APPEND search_directories "${CMAKE_SYSROOT}/usr/lib")
+    endif()
+
     # A dependency found through a plugin's relative runpath can contain .. segments.
     install(RUNTIME_DEPENDENCY_SET ${dependency_set}
         PRE_EXCLUDE_REGEXES ${system_library_regexes}
         POST_INCLUDE_FILES ${vcpkg_shared_libraries}
         POST_EXCLUDE_REGEXES ".*"
-        DIRECTORIES "${vcpkg_library_dir}"
+        DIRECTORIES ${search_directories}
         LIBRARY DESTINATION ${ARG_DESTINATION} COMPONENT ${ARG_COMPONENT}
     )
 
