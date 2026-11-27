@@ -16,6 +16,7 @@
 #include <LibCore/Resource.h>
 #include <LibCore/System.h>
 #include <LibGfx/SystemTheme.h>
+#include <LibGfx/VulkanContext.h>
 #include <LibIPC/Encoder.h>
 #include <LibIPC/Transport.h>
 #include <LibThreading/Thread.h>
@@ -43,6 +44,35 @@ static RefPtr<HubConnection> s_hub;
 static Optional<Core::Process> s_hub_process;
 static Optional<WebView::SearchEngine> s_search_engine;
 static u64 s_next_settings_change_id = 1;
+static Vector<u64> s_presentation_modifiers;
+
+bool presents_dmabufs()
+{
+    return !s_presentation_modifiers.is_empty();
+}
+
+// The GPU the Wayland compositor presents on. A phone has one: the first Vulkan device. Painting on it lets the
+// Compositor allocate frames in the layouts the display imports (UBWC on Adreno) rather than linear ones.
+static Optional<Gfx::GpuDeviceIdentity> presentation_gpu_device()
+{
+    VkApplicationInfo app {};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo create {};
+    create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    create.pApplicationInfo = &app;
+    VkInstance instance = VK_NULL_HANDLE;
+    if (vkCreateInstance(&create, nullptr, &instance) != VK_SUCCESS)
+        return {};
+    u32 count = 1;
+    VkPhysicalDevice device = VK_NULL_HANDLE;
+    auto result = vkEnumeratePhysicalDevices(instance, &count, &device);
+    Optional<Gfx::GpuDeviceIdentity> identity;
+    if ((result == VK_SUCCESS || result == VK_INCOMPLETE) && count > 0 && device != VK_NULL_HANDLE)
+        identity = Gfx::gpu_device_identity_of(device);
+    vkDestroyInstance(instance, nullptr);
+    return identity;
+}
 
 // The engine for searches typed in the address bar: the one the settings name (built in or custom), else DuckDuckGo.
 static WebView::SearchEngine search_engine_from_settings(JsonValue const& settings)
@@ -145,6 +175,10 @@ static Hub::UIInfo ui_info()
     info.prefers_reduced_motion = false;
     info.prefers_more_contrast = false;
     info.preferred_languages.append("en-US"_string);
+    if (presents_dmabufs()) {
+        info.presentation_gpu_device = presentation_gpu_device();
+        info.presentation_drm_format_modifiers = s_presentation_modifiers;
+    }
     return info;
 }
 
@@ -219,6 +253,13 @@ using namespace Ladybird;
 using namespace Ladybird::Bridge;
 
 extern "C" {
+
+void lb_set_presentation_modifiers(uint64_t const* modifiers, int count)
+{
+    s_presentation_modifiers.clear();
+    for (int i = 0; i < count; ++i)
+        s_presentation_modifiers.append(modifiers[i]);
+}
 
 int lb_start(int argc, char const* const* argv, lb_wake_fn wake, void* user)
 {

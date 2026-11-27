@@ -55,8 +55,9 @@ HubConnection::View* HubConnection::find_view(u64 view_id)
 void HubConnection::did_create_view(u64 view_id, Hub::ViewState state)
 {
     auto view = make<View>();
-    // The UI shows frames by handing their shared memory to the Wayland compositor, so it wants them in CPU memory.
-    async_view_set_presents_from_cpu_memory(view_id, true);
+    // The UI hands frames to the Wayland compositor as they are: GPU images (dma-bufs) when it can import them, otherwise
+    // shared memory.
+    async_view_set_presents_from_cpu_memory(view_id, !Bridge::presents_dmabufs());
     auto empty = Hub::ViewState {};
     report_state(view_id, empty, state);
     view->state = move(state);
@@ -74,8 +75,8 @@ void HubConnection::import_images(u64 view_id, View& view, Vector<i32> const& bi
             warnln("Bridge: could not import image {} of view {}: {}", bitmap_ids[i], view_id, buffer.error());
             continue;
         }
-        if (!buffer.value().bitmap_if_present()) {
-            warnln("Bridge: image {} of view {} is not in CPU memory", bitmap_ids[i], view_id);
+        if (!buffer.value().bitmap_if_present() && !buffer.value().linux_dmabuf_handle()) {
+            warnln("Bridge: image {} of view {} is neither in CPU memory nor a dma-buf", bitmap_ids[i], view_id);
             continue;
         }
         view.images.set(bitmap_ids[i], make<Gfx::SharedImageBuffer>(buffer.release_value()));
@@ -142,6 +143,39 @@ void HubConnection::view_accept_presented_backing_store(u64 view_id, i32 bitmap_
     auto image = view->images.find(bitmap_id);
     if (image == view->images.end())
         return;
+    if (auto const* dmabuf = image->value->linux_dmabuf_handle()) {
+        auto size = view->presented_size.is_empty() ? dmabuf->size : view->presented_size;
+        lb_event event {
+            .kind = LB_EVENT_FRAME,
+            .view = view_id,
+            .fd = -1,
+            .page_id = view->page_id,
+            .bitmap_id = bitmap_id,
+            .width = min(size.width(), dmabuf->size.width()),
+            .height = min(size.height(), dmabuf->size.height()),
+            .buffer_height = dmabuf->size.height(),
+            .dmabuf = 1,
+            .buffer_width = dmabuf->size.width(),
+            .drm_format = dmabuf->drm_format,
+            .modifier = dmabuf->modifier,
+        };
+        for (auto const& plane : dmabuf->planes) {
+            if (event.plane_count >= 4 || plane.object_index >= dmabuf->objects.size())
+                break;
+            int fd = dup(dmabuf->objects[plane.object_index].fd());
+            if (fd < 0)
+                break;
+            event.plane_fd[event.plane_count] = fd;
+            event.plane_offset[event.plane_count] = plane.offset;
+            event.plane_stride[event.plane_count] = plane.pitch;
+            ++event.plane_count;
+        }
+        if (event.plane_count == 0)
+            return;
+        view->given_to_ui.set(bitmap_id);
+        Bridge::post(event);
+        return;
+    }
     auto bitmap = image->value->bitmap();
     int fd = dup(bitmap->anonymous_buffer().fd());
     if (fd < 0)

@@ -18,5 +18,7 @@ void post(lb_event);
 void post_text(int kind, u64 view, StringView text);
 // The Hub's settings JSON changed: remember what the UI process needs of it (the search engine) and tell the UI.
 void settings_changed(StringView settings_json);
+// Whether frames go to the UI as GPU images (the UI said what the Wayland compositor imports).
+bool presents_dmabufs();
 
 }

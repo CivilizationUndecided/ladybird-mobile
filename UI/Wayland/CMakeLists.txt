@@ -28,5 +28,9 @@ set_target_properties(ladybird PROPERTIES OUTPUT_NAME ladybird-bridge)
 target_include_directories(ladybird PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 # lb_event is a C struct that events fill only in part.
 target_compile_options(ladybird PRIVATE -Wno-missing-designated-field-initializers)
-target_link_libraries(ladybird PRIVATE LibThreading LibWebCommon)
+target_link_libraries(ladybird PRIVATE LibGfx LibThreading LibWebCommon)
+if (TARGET Vulkan::Vulkan)
+    # Finding the GPU that frames are painted on (Bridge.cpp).
+    target_link_libraries(ladybird PRIVATE Vulkan::Vulkan)
+endif()
 install(FILES LadybirdBridge.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/ladybird")

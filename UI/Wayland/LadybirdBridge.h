@@ -50,11 +50,21 @@ enum lb_event_kind {
 typedef struct lb_event {
     int kind;
     uint64_t view;
-    // LB_EVENT_FRAME / LB_EVENT_IMAGES_RETIRED
+    // LB_EVENT_FRAME / LB_EVENT_IMAGES_RETIRED. A frame is either shared memory (fd, stride, buffer_height) or, with
+    // dmabuf = 1, a GPU image the Wayland compositor imports with linux-dmabuf (the plane_* arrays, drm_format, modifier,
+    // buffer_width/buffer_height); every fd is the UI's to close.
     int fd;
     uint64_t page_id;
     int32_t bitmap_id;
     int32_t width, height, stride, buffer_height;
+    int32_t dmabuf;
+    int32_t buffer_width;
+    uint32_t drm_format;
+    uint64_t modifier;
+    int32_t plane_count;
+    int32_t plane_fd[4];
+    uint32_t plane_offset[4];
+    uint32_t plane_stride[4];
     // LB_EVENT_TITLE / URL / ALERT: UTF-8, owned by the UI (free it with lb_free)
     char* text;
     int64_t a, b;
@@ -62,6 +72,10 @@ typedef struct lb_event {
 } lb_event;
 
 typedef void (*lb_wake_fn)(void* user);
+
+// The DRM format modifiers the Wayland compositor imports for ARGB8888 dma-bufs. Call before lb_start(): with them, pages
+// are painted on the GPU and their frames shown as they are; without, they are copied into shared memory.
+void lb_set_presentation_modifiers(uint64_t const* modifiers, int count);
 
 // Starts the bridge thread: it starts the Hub (from argv[0]'s prefix) and connects. Returns 0 once connected; 1 when
 // a browser was already running and the Hub handed it the URLs in argv (this launch is done then); -1 on failure.
