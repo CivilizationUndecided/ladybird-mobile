@@ -9,7 +9,11 @@
 #include <UI/Wayland/Bridge.h>
 #include <UI/Wayland/HubConnection.h>
 
+#include <AK/LexicalPath.h>
 #include <LibCore/File.h>
+#include <LibCore/System.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 namespace Ladybird {
@@ -400,6 +404,69 @@ void HubConnection::view_page_dumps(u64 view_id, u64, Optional<String> dumps)
         return;
     (void)file.value()->write_until_depleted(dumps->bytes());
     warnln("Bridge: wrote the page dumps of view {} to /tmp/kite-browser-dump.txt", view_id);
+}
+
+// ---------------------------------------------------------------------------------------------------- history
+
+void HubConnection::view_visited_page(u64 view_id, URL::URL url, Optional<String> title, WebView::HistoryVisitTransition)
+{
+    Bridge::post_text(LB_EVENT_VISITED, view_id, ByteString::formatted("{}\n{}", url.serialize(), title.value_or({})));
+}
+
+void HubConnection::view_visited_page_title_change(u64 view_id, URL::URL url, String title)
+{
+    Bridge::post_text(LB_EVENT_VISIT_TITLE, view_id, ByteString::formatted("{}\n{}", url.serialize(), title));
+}
+
+// ---------------------------------------------------------------------------------------------------- downloads
+
+static void post_download(Hub::DownloadState const& download)
+{
+    auto text = ByteString::formatted("{}\n{}\n{}", download.url.serialize(), download.destination, download.error.value_or({}));
+    auto* copy = static_cast<char*>(malloc(text.length() + 1));
+    if (!copy)
+        return;
+    memcpy(copy, text.characters(), text.length() + 1);
+    Bridge::post({
+        .kind = LB_EVENT_DOWNLOAD,
+        .page_id = download.id,
+        .bitmap_id = static_cast<i32>(to_underlying(download.status)),
+        .text = copy,
+        .a = static_cast<i64>(download.downloaded_size),
+        .b = download.total_size.has_value() ? static_cast<i64>(*download.total_size) : -1,
+    });
+}
+
+void HubConnection::download_added(Hub::DownloadState download)
+{
+    post_download(download);
+}
+
+void HubConnection::download_updated(Hub::DownloadState download)
+{
+    post_download(download);
+}
+
+void HubConnection::download_removed(u64 id, WebView::IsPrivate)
+{
+    Bridge::post({ .kind = LB_EVENT_DOWNLOAD_REMOVED, .page_id = id });
+}
+
+// Downloads go to ~/Downloads without asking (the phone has no file dialog).
+void HubConnection::app_ask_user_for_download_path(u64 request_id, ByteString file)
+{
+    auto const* home = getenv("HOME");
+    auto directory = ByteString::formatted("{}/Downloads", home ? home : "/tmp");
+    (void)Core::System::mkdir(directory, 0755);
+    auto name = LexicalPath::basename(file);
+    auto path = LexicalPath::join(directory, name).string();
+    // Never overwrite: name (1).ext, name (2).ext ...
+    for (int i = 1; !Core::System::access(path, F_OK).is_error() && i < 1000; ++i) {
+        LexicalPath p { name };
+        auto numbered = p.extension().is_empty() ? ByteString::formatted("{} ({})", p.title(), i) : ByteString::formatted("{} ({}).{}", p.title(), i, p.extension());
+        path = LexicalPath::join(directory, numbered).string();
+    }
+    async_answer_download_path(request_id, path);
 }
 
 void HubConnection::app_quit_for_signal()

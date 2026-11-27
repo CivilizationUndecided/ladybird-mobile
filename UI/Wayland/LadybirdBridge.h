@@ -45,6 +45,13 @@ enum lb_event_kind {
     LB_EVENT_OPEN_URL = 13,
     // The browser's settings (text: the Hub's settings JSON), at start and after every change.
     LB_EVENT_SETTINGS = 14,
+    // A page was visited (for history): text = "url\ntitle" (the title may be empty, and change later: VISIT_TITLE).
+    LB_EVENT_VISITED = 15,
+    LB_EVENT_VISIT_TITLE = 16, // text = "url\ntitle"
+    // A download began or changed: page_id = its id, bitmap_id = status (0 in progress, 1 paused, 2 done,
+    // 3 canceled, 4 failed), a = bytes so far, b = total bytes (-1 unknown), text = "url\ndestination\nerror".
+    LB_EVENT_DOWNLOAD = 17,
+    LB_EVENT_DOWNLOAD_REMOVED = 18, // page_id = its id
 };
 
 typedef struct lb_event {
@@ -130,6 +137,14 @@ void lb_update_settings(char const* changes_json);
 void lb_clear_browsing_data(int history, int site_data, int cached_files, int download_history);
 // Download the enabled content blocker lists that were never downloaded (after turning the blocker or lists on).
 void lb_download_content_blocker_lists(void);
+enum lb_download_action {
+    LB_DOWNLOAD_CANCEL = 0,
+    LB_DOWNLOAD_PAUSE = 1,
+    LB_DOWNLOAD_RESUME = 2,
+};
+void lb_download(uint64_t id, int action);
+// Forget finished, canceled and failed downloads.
+void lb_prune_downloads(void);
 void lb_quit(void);
 
 #ifdef __cplusplus

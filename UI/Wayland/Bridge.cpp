@@ -560,6 +560,30 @@ void lb_download_content_blocker_lists(void)
     on_bridge_thread([](HubConnection& hub) { hub.async_download_missing_content_blocker_lists(); });
 }
 
+void lb_download(uint64_t id, int action)
+{
+    on_bridge_thread([=](HubConnection& hub) {
+        switch (action) {
+        case LB_DOWNLOAD_CANCEL:
+            hub.async_cancel_download(id);
+            break;
+        case LB_DOWNLOAD_PAUSE:
+            hub.async_pause_download(id);
+            break;
+        case LB_DOWNLOAD_RESUME:
+            hub.async_resume_download(id);
+            break;
+        default:
+            break;
+        }
+    });
+}
+
+void lb_prune_downloads(void)
+{
+    on_bridge_thread([](HubConnection& hub) { hub.async_prune_inactive_downloads(WebView::IsPrivate::No); });
+}
+
 void lb_quit(void)
 {
     // The Hub ends with its UI: closing the connection is enough.
