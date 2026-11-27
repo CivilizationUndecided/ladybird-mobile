@@ -151,7 +151,7 @@ public:
 
     virtual double zoom_level() const override { return m_zoom_level; }
     virtual double device_pixel_ratio() const override { return m_device_pixel_ratio; }
-    virtual double device_pixels_per_css_pixel() const override { return m_device_pixel_ratio * m_zoom_level; }
+    virtual double device_pixels_per_css_pixel() const override { return m_device_pixel_ratio * m_zoom_level * m_viewport_fit_scale; }
 
     virtual bool supports_compositor() const override { return true; }
     virtual void ensure_compositor_host() override;
@@ -285,6 +285,10 @@ private:
     virtual void page_did_request_image_context_menu(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint, Web::HTML::PreparedNavigationDescriptor, ByteString const& target, unsigned modifiers, Optional<Gfx::Bitmap const*>, Optional<Web::HTML::PreparedNavigationDescriptor> link_navigation, Optional<String> image_mime_type) override;
     virtual void page_did_request_media_context_menu(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint, ByteString const& target, unsigned modifiers, Web::Page::MediaContextMenu const&, Optional<Web::HTML::PreparedNavigationDescriptor>) override;
     virtual void page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document&) override;
+    virtual void page_did_change_viewport_meta() override;
+    // Phones: how much a page laid out wider than the screen (no <meta name=viewport width=device-width>) is scaled to fit.
+    double compute_viewport_fit_scale() const;
+    void update_viewport_fit_scale();
     virtual void page_did_change_active_document_in_child_navigable(Web::DOM::Document&) override;
     virtual void page_did_finish_loading(Web::HTML::CrossProcessId, Web::HTML::CrossProcessId) override;
     virtual Optional<u64> page_did_start_download(Web::HTML::CrossProcessId navigable_id, Optional<Utf16String> const& navigation_id, URL::URL const&, ByteString const& suggested_filename, Optional<u64> total_size, HTTP::Cookie::SameSiteContext, int request_server_client_id, u64 request_server_request_id, ByteBuffer initial_data, JsonValue network_response) override;
@@ -468,6 +472,7 @@ private:
     Optional<double> m_pending_device_pixel_ratio_for_testing;
     Optional<double> m_pending_browser_zoom;
     double m_zoom_level { 1.0 };
+    double m_viewport_fit_scale { 1.0 };
     double m_maximum_frames_per_second { 60.0 };
     bool m_frame_rate_capped { false };
     Web::PageId m_id { 0 };

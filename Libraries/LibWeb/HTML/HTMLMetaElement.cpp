@@ -56,6 +56,8 @@ void HTMLMetaElement::update_metadata(Optional<Utf16String> const& old_name)
             document().obtain_theme_color(read);
         } else if (name->equals_ignoring_ascii_case(u"color-scheme"sv)) {
             document().obtain_supported_color_schemes();
+        } else if (name->equals_ignoring_ascii_case(u"viewport"sv)) {
+            document().viewport_meta_did_change();
         } else if (name->equals_ignoring_ascii_case(u"referrer"sv)) {
             // 2. If element does not have a name attribute whose value is an ASCII case-insensitive match for "referrer", then return.
             update_referrer_policy();
@@ -67,6 +69,8 @@ void HTMLMetaElement::update_metadata(Optional<Utf16String> const& old_name)
             document().obtain_theme_color(read);
         } else if (old_name->equals_ignoring_ascii_case(u"color-scheme"sv)) {
             document().obtain_supported_color_schemes();
+        } else if (old_name->equals_ignoring_ascii_case(u"viewport"sv)) {
+            document().viewport_meta_did_change();
         }
 
         // NOTE: For historical reasons, unlike other standard metadata names, the processing model for referrer is not

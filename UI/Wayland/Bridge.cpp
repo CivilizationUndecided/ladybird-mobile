@@ -197,6 +197,8 @@ static bool s_handed_off = false;
 static ErrorOr<void> connect_to_hub(Vector<ByteString> arguments)
 {
     auto hub_path = TRY(hub_executable_path());
+    // Pages made for wider screens are laid out wide and fit to the phone's (WebContent's PageClient).
+    TRY(Core::Environment::set("LADYBIRD_MOBILE_VIEWPORT"sv, "1"sv, Core::Environment::Overwrite::Yes));
 
     IPC::MessageBuffer ui_info_buffer;
     IPC::Encoder encoder { ui_info_buffer };

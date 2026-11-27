@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <stdlib.h>
 #include <AK/JsonObjectSerializer.h>
 #include <AK/JsonValue.h>
 #include <AK/Math.h>
@@ -637,6 +638,10 @@ void PageClient::set_viewport(Web::DevicePixelSize const& size, double device_pi
 
     m_viewport_size = size;
     m_device_pixel_ratio = device_pixel_ratio;
+    if (auto fit = compute_viewport_fit_scale(); fit != m_viewport_fit_scale) {
+        m_viewport_fit_scale = fit;
+        invalidate = Web::InvalidateDisplayList::PaintCommandsAndHitTestList;
+    }
     if (m_pending_device_pixel_ratio_for_testing == device_pixel_ratio)
         m_pending_device_pixel_ratio_for_testing.clear();
 
@@ -716,10 +721,68 @@ bool PageClient::hosted_documents_are_hidden() const
     return true;
 }
 
+// Phone browsers lay a page out at the screen's width only when it says it suits that, with <meta name=viewport
+// content="width=device-width">. Others were made for wider screens: they are laid out 980 CSS pixels wide (or at the
+// width their viewport meta names) and scaled to fit, as if zoomed out. Turned on by LADYBIRD_MOBILE_VIEWPORT=1.
+static bool mobile_viewport_enabled()
+{
+    static bool const enabled = [] {
+        auto const* value = getenv("LADYBIRD_MOBILE_VIEWPORT");
+        return value && *value == '1';
+    }();
+    return enabled;
+}
+
+double PageClient::compute_viewport_fit_scale() const
+{
+    static constexpr double default_layout_width = 980;
+    if (!mobile_viewport_enabled() || !page().has_local_traversable() || m_viewport_size.width() <= 0)
+        return 1.0;
+    auto document = page().local_traversable()->active_document();
+    if (!document)
+        return 1.0;
+    // The browser's own pages, and documents that are not HTML (images, text, PDFs), fit the screen as they are.
+    if (document->url().scheme() == "about"sv || document->url().scheme() == "resource"sv)
+        return 1.0;
+    if (document->content_type() != u"text/html"sv && document->content_type() != u"application/xhtml+xml"sv)
+        return 1.0;
+    auto screen_width = m_viewport_size.width().value() / (m_device_pixel_ratio * m_zoom_level);
+    double layout_width = default_layout_width;
+    if (auto meta = document->viewport_meta(); meta.has_value()) {
+        if (meta->device_width)
+            return 1.0;
+        if (meta->width.has_value())
+            layout_width = *meta->width;
+        else if (meta->initial_scale.has_value())
+            return 1.0;
+    }
+    if (layout_width <= screen_width)
+        return 1.0;
+    return screen_width / layout_width;
+}
+
+void PageClient::update_viewport_fit_scale()
+{
+    auto fit = compute_viewport_fit_scale();
+    if (fit == m_viewport_fit_scale)
+        return;
+    m_viewport_fit_scale = fit;
+    if (page().has_local_traversable())
+        page().local_traversable()->set_viewport_size(page().device_to_css_size(m_viewport_size), Web::InvalidateDisplayList::PaintCommandsAndHitTestList);
+    device_pixels_per_css_pixel_did_change();
+    hurry_outstanding_rendering_opportunity();
+}
+
+void PageClient::page_did_change_viewport_meta()
+{
+    update_viewport_fit_scale();
+}
+
 void PageClient::set_zoom_level(double zoom_level)
 {
     auto zoom_level_changed = m_zoom_level != zoom_level;
     m_zoom_level = zoom_level;
+    m_viewport_fit_scale = compute_viewport_fit_scale();
     if (m_pending_browser_zoom == zoom_level)
         m_pending_browser_zoom.clear();
     // A local root another page's document embeds is sized by that page again at the new zoom level.
@@ -1107,6 +1170,7 @@ void PageClient::page_did_request_external_url(URL::URL const& url, URL::Origin 
 void PageClient::page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document& document)
 {
     clear_pending_dom_mutations();
+    update_viewport_fit_scale();
 
     if (m_web_ui && &m_web_ui->document() != &document)
         m_web_ui.clear();

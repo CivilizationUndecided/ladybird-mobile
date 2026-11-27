@@ -596,6 +596,18 @@ public:
     void set_supported_color_schemes(Optional<Vector<Utf16FlyString>>, bool only = false);
     void obtain_supported_color_schemes();
 
+    // The page's <meta name=viewport>, as phones read it: the width to lay the page out at, and its initial scale.
+    struct ViewportMeta {
+        // Lay out at the screen's width (width=device-width).
+        bool device_width { false };
+        // Lay out at this many CSS pixels (width=N).
+        Optional<double> width;
+        Optional<double> initial_scale;
+    };
+    Optional<ViewportMeta> viewport_meta() const;
+    // A viewport meta element was added, changed or removed.
+    void viewport_meta_did_change();
+
     void obtain_theme_color(Layout::BegunRead const& read);
     Color theme_color(Layout::BegunRead const& read);
 

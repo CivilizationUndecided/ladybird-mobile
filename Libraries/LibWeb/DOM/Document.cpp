@@ -3148,6 +3148,46 @@ void Document::set_supported_color_schemes(Optional<Vector<Utf16FlyString>> supp
 }
 
 // https://html.spec.whatwg.org/multipage/semantics.html#meta-color-scheme
+// https://drafts.csswg.org/css-viewport/#viewport-meta: the first meta name=viewport with content, in tree order.
+Optional<Document::ViewportMeta> Document::viewport_meta() const
+{
+    Optional<ViewportMeta> result;
+    const_cast<Document&>(*this).for_each_in_subtree_of_type<HTML::HTMLMetaElement>([&](HTML::HTMLMetaElement& element) {
+        auto content = element.attribute(HTML::AttributeNames::content);
+        if (!element.name().has_value() || !element.name()->equals_ignoring_ascii_case(u"viewport"sv) || !content.has_value())
+            return TraversalDecision::Continue;
+        ViewportMeta meta;
+        auto text = content->to_utf8_but_should_be_ported_to_utf16();
+        for (auto part : text.bytes_as_string_view().split_view_if([](char c) { return c == ',' || c == ';'; })) {
+            auto key_value = part.split_view('=');
+            if (key_value.size() != 2)
+                continue;
+            auto key = key_value[0].trim_whitespace();
+            auto value = key_value[1].trim_whitespace();
+            if (key.equals_ignoring_ascii_case("width"sv)) {
+                if (value.equals_ignoring_ascii_case("device-width"sv))
+                    meta.device_width = true;
+                else if (auto number = value.to_number<double>(TrimWhitespace::Yes); number.has_value() && *number > 0)
+                    meta.width = *number;
+            } else if (key.equals_ignoring_ascii_case("initial-scale"sv)) {
+                if (auto number = value.to_number<double>(TrimWhitespace::Yes); number.has_value() && *number > 0)
+                    meta.initial_scale = *number;
+            }
+        }
+        result = meta;
+        return TraversalDecision::Break;
+    });
+    return result;
+}
+
+void Document::viewport_meta_did_change()
+{
+    auto navigable = this->navigable();
+    if (!navigable || !navigable->is_top_level_traversable() || navigable->active_document().ptr() != this)
+        return;
+    page().client().page_did_change_viewport_meta();
+}
+
 void Document::obtain_supported_color_schemes()
 {
     Optional<Vector<Utf16FlyString>> supported_color_schemes;
