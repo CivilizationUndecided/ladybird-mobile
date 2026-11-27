@@ -43,6 +43,8 @@ enum lb_event_kind {
     // Open this URL (text): from another launch of the browser, or a link that wants a new tab or window. The phone
     // browser has one page, so it opens there.
     LB_EVENT_OPEN_URL = 13,
+    // The browser's settings (text: the Hub's settings JSON), at start and after every change.
+    LB_EVENT_SETTINGS = 14,
 };
 
 typedef struct lb_event {
@@ -108,6 +110,10 @@ enum lb_key {
 void lb_key(uint64_t view, int key);
 
 void lb_release_frame(uint64_t page_id, int32_t bitmap_id);
+// Change settings: a JSON object of the members to change, nested as in the settings JSON (null removes a member).
+void lb_update_settings(char const* changes_json);
+// Delete browsing data, since the start of time.
+void lb_clear_browsing_data(int history, int site_data, int cached_files, int download_history);
 void lb_quit(void);
 
 #ifdef __cplusplus

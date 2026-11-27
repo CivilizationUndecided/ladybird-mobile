@@ -799,6 +799,17 @@ void ConnectionFromUI::set_shows_compositor_layers(bool shows)
     Application::the().set_shows_compositor_layers(shows);
 }
 
+void ConnectionFromUI::clear_browsing_data(bool history, bool site_data, bool cached_files, bool download_history)
+{
+    using Delete = WebView::Application::ClearBrowsingDataOptions::Delete;
+    WebView::Application::ClearBrowsingDataOptions options;
+    options.delete_history = history ? Delete::Yes : Delete::No;
+    options.delete_site_data = site_data ? Delete::Yes : Delete::No;
+    options.delete_cached_files = cached_files ? Delete::Yes : Delete::No;
+    options.delete_download_history = download_history ? Delete::Yes : Delete::No;
+    (void)Application::the().clear_browsing_data(options);
+}
+
 void ConnectionFromUI::dump_cookies()
 {
     Application::the().dump_cookies();

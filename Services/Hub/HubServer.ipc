@@ -151,6 +151,8 @@ endpoint HubServer
     set_shows_caret_hit_test_debug_overlay(bool shows) =|
     set_shows_compositor_layers(bool shows) =|
     dump_cookies() =|
+    // Deletes what the user chose of what browsing stored, since the start of time. For UIs without the settings page.
+    clear_browsing_data(bool history, bool site_data, bool cached_files, bool download_history) =|
     crash_compositor_process() =|
     launch_devtools_client() =|
     reset_private_browsing_session() =|

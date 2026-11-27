@@ -81,6 +81,7 @@ private:
     virtual void set_shows_caret_hit_test_debug_overlay(bool shows) override;
     virtual void set_shows_compositor_layers(bool shows) override;
     virtual void dump_cookies() override;
+    virtual void clear_browsing_data(bool history, bool site_data, bool cached_files, bool download_history) override;
     virtual void crash_compositor_process() override;
     virtual void launch_devtools_client() override;
     virtual void reset_private_browsing_session() override;

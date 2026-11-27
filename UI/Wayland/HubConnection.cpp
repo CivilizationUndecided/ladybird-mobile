@@ -320,6 +320,11 @@ void HubConnection::app_activate_or_open_tab_with_url(URL::URL url)
     open_url(url);
 }
 
+void HubConnection::settings_changed(ByteString settings_json, u64)
+{
+    Bridge::settings_changed(settings_json);
+}
+
 void HubConnection::app_quit_for_signal()
 {
     Bridge::post({ .kind = LB_EVENT_QUIT });

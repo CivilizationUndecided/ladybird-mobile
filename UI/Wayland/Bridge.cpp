@@ -6,6 +6,8 @@
 
 #include <AK/ByteString.h>
 #include <AK/Hex.h>
+#include <AK/JsonObject.h>
+#include <AK/JsonValue.h>
 #include <AK/Queue.h>
 #include <AK/Utf16String.h>
 #include <LibCore/Environment.h>
@@ -39,6 +41,54 @@ static void* s_wake_user;
 static RefPtr<Core::WeakEventLoopReference> s_event_loop;
 static RefPtr<HubConnection> s_hub;
 static Optional<Core::Process> s_hub_process;
+static Optional<WebView::SearchEngine> s_search_engine;
+static u64 s_next_settings_change_id = 1;
+
+// The engine for searches typed in the address bar: the one the settings name (built in or custom), else DuckDuckGo.
+static WebView::SearchEngine search_engine_from_settings(JsonValue const& settings)
+{
+    Optional<String> name;
+    Vector<WebView::SearchEngine> custom;
+    if (settings.is_object()) {
+        if (auto search = settings.as_object().get_object("searchEngine"sv); search.has_value()) {
+            if (auto engine = search->get_string("engine"sv); engine.has_value())
+                name = *engine;
+            if (auto list = search->get_array("custom"sv); list.has_value()) {
+                list->for_each([&](JsonValue const& value) {
+                    if (!value.is_object())
+                        return;
+                    auto engine_name = value.as_object().get_string("name"sv);
+                    auto url = value.as_object().get_string("url"sv);
+                    if (engine_name.has_value() && url.has_value())
+                        custom.append({ .name = *engine_name, .query_url = *url });
+                });
+            }
+        }
+    }
+    auto find = [&](StringView wanted) -> Optional<WebView::SearchEngine> {
+        for (auto const& engine : WebView::builtin_search_engines()) {
+            if (engine.name == wanted)
+                return engine;
+        }
+        for (auto const& engine : custom) {
+            if (engine.name == wanted)
+                return engine;
+        }
+        return {};
+    };
+    if (name.has_value()) {
+        if (auto engine = find(*name); engine.has_value())
+            return *engine;
+    }
+    return find("DuckDuckGo"sv).value();
+}
+
+void settings_changed(StringView settings_json)
+{
+    if (auto settings = JsonValue::from_string(settings_json); !settings.is_error())
+        s_search_engine = search_engine_from_settings(settings.value());
+    post_text(LB_EVENT_SETTINGS, 0, settings_json);
+}
 
 void post(lb_event event)
 {
@@ -146,6 +196,7 @@ static ErrorOr<void> connect_to_hub(Vector<ByteString> arguments)
     }
     s_hub->did_initialize();
     s_hub_process = move(process);
+    settings_changed(state_or_error.value().settings_json);
     return {};
 }
 
@@ -274,12 +325,7 @@ void lb_load(uint64_t view, char const* user_input)
 {
     auto input = ByteString(user_input);
     on_bridge_thread([=](HubConnection& hub) {
-        Optional<WebView::SearchEngine> engine;
-        for (auto const& builtin : WebView::builtin_search_engines()) {
-            if (builtin.name == "DuckDuckGo"sv)
-                engine = builtin;
-        }
-        auto url = WebView::sanitize_url(input, engine, WebView::AppendTLD::No);
+        auto url = WebView::sanitize_url(input, s_search_engine, WebView::AppendTLD::No);
         if (!url.has_value())
             return;
         hub.async_view_load(view, *url, Web::Bindings::NavigationHistoryBehavior::Auto);
@@ -443,6 +489,21 @@ void lb_key(uint64_t view, int key)
 void lb_release_frame(uint64_t page_id, int32_t bitmap_id)
 {
     on_bridge_thread([=](HubConnection& hub) { hub.async_release_backing_store(page_id, bitmap_id); });
+}
+
+void lb_update_settings(char const* changes_json)
+{
+    auto changes = ByteString(changes_json);
+    on_bridge_thread([changes = move(changes)](HubConnection& hub) {
+        hub.async_update_settings(s_next_settings_change_id++, changes);
+    });
+}
+
+void lb_clear_browsing_data(int history, int site_data, int cached_files, int download_history)
+{
+    on_bridge_thread([=](HubConnection& hub) {
+        hub.async_clear_browsing_data(history != 0, site_data != 0, cached_files != 0, download_history != 0);
+    });
 }
 
 void lb_quit(void)

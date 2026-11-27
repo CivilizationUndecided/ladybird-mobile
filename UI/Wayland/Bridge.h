@@ -16,5 +16,7 @@ namespace Ladybird::Bridge {
 void post(lb_event);
 // An event with a copy of the text (UTF-8), for the UI to free with lb_free().
 void post_text(int kind, u64 view, StringView text);
+// The Hub's settings JSON changed: remember what the UI process needs of it (the search engine) and tell the UI.
+void settings_changed(StringView settings_json);
 
 }
