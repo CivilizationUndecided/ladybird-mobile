@@ -270,9 +270,34 @@ void HubConnection::view_url_change(u64 view_id, URL::URL url)
 void HubConnection::view_loading_state_change(u64 view_id, bool is_loading)
 {
     if (auto* view = find_view(view_id)) {
+        if (view->state.is_loading == is_loading)
+            return;
         view->state.is_loading = is_loading;
         Bridge::post({ .kind = LB_EVENT_LOADING, .view = view_id, .a = is_loading ? 1 : 0 });
     }
+}
+
+// Loads report here as well as in the view state: a navigation that moves the page to another process may only say so
+// here. The UI shows progress from these.
+void HubConnection::view_load_start(u64 view_id)
+{
+    view_loading_state_change(view_id, true);
+}
+
+void HubConnection::view_load_finish(u64 view_id, URL::URL url)
+{
+    view_url_change(view_id, url);
+    view_loading_state_change(view_id, false);
+}
+
+void HubConnection::view_navigation_load_start(u64 view_id, URL::URL)
+{
+    view_loading_state_change(view_id, true);
+}
+
+void HubConnection::view_navigation_load_finish(u64 view_id, URL::URL)
+{
+    view_loading_state_change(view_id, false);
 }
 
 void HubConnection::view_input_method_state_change(u64 view_id)
