@@ -31,6 +31,7 @@
 #include <mutex>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/socket.h>
 
 namespace Ladybird::Bridge {
@@ -297,6 +298,11 @@ int lb_start(int argc, char const* const* argv, lb_wake_fn wake, void* user)
         started.notify_one();
         if (connected.is_error())
             return 1;
+        // SIGUSR1: write the pages' dumps (DOM, layout) to /tmp/kite-browser-dump.txt, for debugging.
+        Core::EventLoop::register_signal(SIGUSR1, [](int) {
+            if (s_hub)
+                s_hub->request_page_dumps();
+        });
         auto exit_code = event_loop.exec();
         post({ .kind = LB_EVENT_QUIT });
         return exit_code;

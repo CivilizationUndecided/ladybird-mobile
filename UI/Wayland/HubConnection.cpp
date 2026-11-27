@@ -9,6 +9,7 @@
 #include <UI/Wayland/Bridge.h>
 #include <UI/Wayland/HubConnection.h>
 
+#include <LibCore/File.h>
 #include <unistd.h>
 
 namespace Ladybird {
@@ -382,6 +383,23 @@ void HubConnection::app_activate_or_open_tab_with_url(URL::URL url)
 void HubConnection::settings_changed(ByteString settings_json, u64)
 {
     Bridge::settings_changed(settings_json);
+}
+
+void HubConnection::request_page_dumps()
+{
+    for (auto const& it : m_views)
+        async_view_request_page_dumps(it.key, 1);
+}
+
+void HubConnection::view_page_dumps(u64 view_id, u64, Optional<String> dumps)
+{
+    if (!dumps.has_value())
+        return;
+    auto file = Core::File::open("/tmp/kite-browser-dump.txt"sv, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate);
+    if (file.is_error())
+        return;
+    (void)file.value()->write_until_depleted(dumps->bytes());
+    warnln("Bridge: wrote the page dumps of view {} to /tmp/kite-browser-dump.txt", view_id);
 }
 
 void HubConnection::app_quit_for_signal()
