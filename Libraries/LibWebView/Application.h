@@ -214,6 +214,9 @@ public:
     bool content_blocker_list_update_in_progress() const;
     void update_content_blocker_lists(Badge<SettingsUI>);
     void download_content_blocker_list_if_needed(Badge<Application, SettingsUI>, StringView identifier);
+    // Downloads each enabled content blocker list that has never been downloaded, as the settings page does when the
+    // content blocker is turned on. For UIs that change the settings without that page.
+    void download_missing_content_blocker_lists();
     ErrorOr<void> import_local_content_blocker_list(String name, String contents);
     void remove_content_blocker_list(Badge<SettingsUI>, StringView identifier);
     Optional<UnixDateTime> content_blocker_list_last_updated_at(StringView identifier) const;

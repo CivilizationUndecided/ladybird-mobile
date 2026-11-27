@@ -153,6 +153,8 @@ endpoint HubServer
     dump_cookies() =|
     // Deletes what the user chose of what browsing stored, since the start of time. For UIs without the settings page.
     clear_browsing_data(bool history, bool site_data, bool cached_files, bool download_history) =|
+    // Downloads the enabled content blocker lists that were never downloaded (after turning the blocker or a list on).
+    download_missing_content_blocker_lists() =|
     crash_compositor_process() =|
     launch_devtools_client() =|
     reset_private_browsing_session() =|

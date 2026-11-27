@@ -810,6 +810,11 @@ void ConnectionFromUI::clear_browsing_data(bool history, bool site_data, bool ca
     (void)Application::the().clear_browsing_data(options);
 }
 
+void ConnectionFromUI::download_missing_content_blocker_lists()
+{
+    Application::the().download_missing_content_blocker_lists();
+}
+
 void ConnectionFromUI::dump_cookies()
 {
     Application::the().dump_cookies();

@@ -3324,6 +3324,16 @@ void Application::download_content_blocker_list_if_needed(Badge<Application, Set
     start_content_blocker_list_update(ContentBlockerListUpdateTrigger::UserInitiated, identifier);
 }
 
+void Application::download_missing_content_blocker_lists()
+{
+    if (!settings().content_blocker_enabled())
+        return;
+    for (auto const& list : settings().content_blocker_lists()) {
+        if (list.enabled && list.url.has_value())
+            download_content_blocker_list_if_needed({}, list.identifier);
+    }
+}
+
 // The shared actions that depend on the page follow the active view, whichever tab or window made it the active one.
 void Application::set_spell_checker(OwnPtr<SpellChecker> spell_checker)
 {

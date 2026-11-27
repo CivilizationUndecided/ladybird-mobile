@@ -114,6 +114,8 @@ void lb_release_frame(uint64_t page_id, int32_t bitmap_id);
 void lb_update_settings(char const* changes_json);
 // Delete browsing data, since the start of time.
 void lb_clear_browsing_data(int history, int site_data, int cached_files, int download_history);
+// Download the enabled content blocker lists that were never downloaded (after turning the blocker or lists on).
+void lb_download_content_blocker_lists(void);
 void lb_quit(void);
 
 #ifdef __cplusplus

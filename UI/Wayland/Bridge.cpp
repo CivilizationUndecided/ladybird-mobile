@@ -506,6 +506,11 @@ void lb_clear_browsing_data(int history, int site_data, int cached_files, int do
     });
 }
 
+void lb_download_content_blocker_lists(void)
+{
+    on_bridge_thread([](HubConnection& hub) { hub.async_download_missing_content_blocker_lists(); });
+}
+
 void lb_quit(void)
 {
     // The Hub ends with its UI: closing the connection is enough.
