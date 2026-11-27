@@ -107,6 +107,9 @@ static ErrorOr<ByteString> hub_executable_path()
     return Error::from_string_literal("Unable to find the Hub");
 }
 
+// The Hub found another browser running for the profile and handed it our URLs: this launch has nothing left to do.
+static bool s_handed_off = false;
+
 static ErrorOr<void> connect_to_hub(Vector<ByteString> arguments)
 {
     auto hub_path = TRY(hub_executable_path());
@@ -134,7 +137,11 @@ static ErrorOr<void> connect_to_hub(Vector<ByteString> arguments)
     auto state_or_error = s_hub->try_initialize();
     if (state_or_error.is_error()) {
         s_hub = nullptr;
-        (void)process.wait_for_termination();
+        auto exit_status = process.wait_for_termination();
+        if (!exit_status.is_error() && exit_status.value() == 0) {
+            s_handed_off = true;
+            return Error::from_string_literal("Another browser is running and took the URLs");
+        }
         return Error::from_string_literal("The Hub ended without starting the browser");
     }
     s_hub->did_initialize();
@@ -184,8 +191,12 @@ int lb_start(int argc, char const* const* argv, lb_wake_fn wake, void* user)
         {
             std::lock_guard locker { lock };
             if (connected.is_error()) {
-                warnln("Bridge: {}", connected.error());
-                result = -1;
+                if (s_handed_off) {
+                    result = 1;
+                } else {
+                    warnln("Bridge: {}", connected.error());
+                    result = -1;
+                }
             }
             done = true;
         }

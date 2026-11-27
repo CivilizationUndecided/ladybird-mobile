@@ -282,6 +282,44 @@ void HubConnection::view_request_prompt(u64 view_id, Utf16String, Utf16String)
 
 // ---------------------------------------------------------------------------------------------------- app
 
+static void open_url(URL::URL const& url)
+{
+    Bridge::post_text(LB_EVENT_OPEN_URL, 0, url.serialize());
+}
+
+void HubConnection::app_open_new_tab(Vector<URL::URL> urls)
+{
+    if (!urls.is_empty())
+        open_url(urls.last());
+}
+
+void HubConnection::app_open_new_window(Vector<URL::URL> urls)
+{
+    if (!urls.is_empty())
+        open_url(urls.last());
+}
+
+void HubConnection::app_open_urls_in_new_tabs(Vector<URL::URL> urls)
+{
+    if (!urls.is_empty())
+        open_url(urls.last());
+}
+
+void HubConnection::app_open_url_in_new_tab(URL::URL url, Web::HTML::ActivateTab, Optional<u64>, WebView::IsPrivate)
+{
+    open_url(url);
+}
+
+void HubConnection::app_open_url_in_new_window(URL::URL url, WebView::IsPrivate)
+{
+    open_url(url);
+}
+
+void HubConnection::app_activate_or_open_tab_with_url(URL::URL url)
+{
+    open_url(url);
+}
+
 void HubConnection::app_quit_for_signal()
 {
     Bridge::post({ .kind = LB_EVENT_QUIT });

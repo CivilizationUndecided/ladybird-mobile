@@ -40,6 +40,9 @@ enum lb_event_kind {
     LB_EVENT_CRASHED = 10,
     LB_EVENT_PAGE_BACKGROUND = 11, // a = 0xAARRGGBB
     LB_EVENT_QUIT = 12,
+    // Open this URL (text): from another launch of the browser, or a link that wants a new tab or window. The phone
+    // browser has one page, so it opens there.
+    LB_EVENT_OPEN_URL = 13,
 };
 
 typedef struct lb_event {
@@ -58,7 +61,8 @@ typedef struct lb_event {
 
 typedef void (*lb_wake_fn)(void* user);
 
-// Starts the bridge thread: it starts the Hub (from argv[0]'s prefix) and connects. Returns 0 once connected.
+// Starts the bridge thread: it starts the Hub (from argv[0]'s prefix) and connects. Returns 0 once connected; 1 when
+// a browser was already running and the Hub handed it the URLs in argv (this launch is done then); -1 on failure.
 int lb_start(int argc, char const* const* argv, lb_wake_fn wake, void* user);
 // Takes the next event; returns 0 when there are none.
 int lb_next_event(lb_event* out);
