@@ -1,0 +1,290 @@
+/*
+ * Copyright (c) 2026, the Ladybird Mobile contributors
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/Debug.h>
+#include <LibGfx/Bitmap.h>
+#include <UI/Wayland/Bridge.h>
+#include <UI/Wayland/HubConnection.h>
+
+#include <unistd.h>
+
+namespace Ladybird {
+
+static HubConnection* s_the;
+
+HubConnection::HubConnection(NonnullOwnPtr<IPC::Transport> transport)
+    : IPC::ConnectionToServer<HubClientEndpoint, HubServerEndpoint>(*this, move(transport))
+{
+    s_the = this;
+}
+
+HubConnection::~HubConnection()
+{
+    if (s_the == this)
+        s_the = nullptr;
+}
+
+HubConnection* HubConnection::the_if_connected()
+{
+    return s_the;
+}
+
+void HubConnection::did_initialize()
+{
+    m_did_initialize = true;
+    set_peer_owns_this_process(true);
+}
+
+void HubConnection::die()
+{
+    // A Hub that ends before answering initialize() has found there is nothing for us to do; lb_start() reports that.
+    if (!m_did_initialize)
+        return;
+    Bridge::post({ .kind = LB_EVENT_QUIT });
+}
+
+HubConnection::View* HubConnection::find_view(u64 view_id)
+{
+    auto it = m_views.find(view_id);
+    return it == m_views.end() ? nullptr : it->value.ptr();
+}
+
+void HubConnection::did_create_view(u64 view_id, Hub::ViewState state)
+{
+    auto view = make<View>();
+    // The UI shows frames by handing their shared memory to the Wayland compositor, so it wants them in CPU memory.
+    async_view_set_presents_from_cpu_memory(view_id, true);
+    auto empty = Hub::ViewState {};
+    report_state(view_id, empty, state);
+    view->state = move(state);
+    m_views.set(view_id, move(view));
+    Bridge::post({ .kind = LB_EVENT_VIEW_CREATED, .view = view_id });
+}
+
+// ---------------------------------------------------------------------------------------------------- frames
+
+void HubConnection::import_images(u64 view_id, View& view, Vector<i32> const& bitmap_ids, Vector<Gfx::SharedImage>& images)
+{
+    for (size_t i = 0; i < bitmap_ids.size() && i < images.size(); ++i) {
+        auto buffer = Gfx::SharedImageBuffer::import_from_shared_image(move(images[i]));
+        if (buffer.is_error()) {
+            warnln("Bridge: could not import image {} of view {}: {}", bitmap_ids[i], view_id, buffer.error());
+            continue;
+        }
+        if (!buffer.value().bitmap_if_present()) {
+            warnln("Bridge: image {} of view {} is not in CPU memory", bitmap_ids[i], view_id);
+            continue;
+        }
+        view.images.set(bitmap_ids[i], make<Gfx::SharedImageBuffer>(buffer.release_value()));
+    }
+}
+
+void HubConnection::view_install_backing_stores(u64 view_id, u64 page_id, Vector<i32> bitmap_ids, Vector<Gfx::SharedImage> backing_stores)
+{
+    auto* view = find_view(view_id);
+    if (!view || bitmap_ids.is_empty()) {
+        if (!bitmap_ids.is_empty())
+            async_release_backing_store(page_id, bitmap_ids.first());
+        return;
+    }
+    if (view->page_id != 0)
+        Bridge::post({ .kind = LB_EVENT_IMAGES_RETIRED, .view = view_id, .page_id = view->page_id, .bitmap_id = -1 });
+    view->images.clear();
+    view->given_to_ui.clear();
+    view->page_id = page_id;
+    // The first of the new images is the front one: it is ours until a later frame replaces it.
+    view->front_bitmap_id = bitmap_ids.first();
+    import_images(view_id, *view, bitmap_ids, backing_stores);
+}
+
+void HubConnection::view_add_backing_stores(u64 view_id, Vector<i32> bitmap_ids, Vector<Gfx::SharedImage> backing_stores)
+{
+    if (auto* view = find_view(view_id))
+        import_images(view_id, *view, bitmap_ids, backing_stores);
+}
+
+void HubConnection::view_retire_backing_stores(u64 view_id, Vector<i32> bitmap_ids)
+{
+    auto* view = find_view(view_id);
+    if (!view)
+        return;
+    for (auto bitmap_id : bitmap_ids) {
+        view->images.remove(bitmap_id);
+        view->given_to_ui.remove(bitmap_id);
+        Bridge::post({ .kind = LB_EVENT_IMAGES_RETIRED, .view = view_id, .page_id = view->page_id, .bitmap_id = bitmap_id });
+    }
+}
+
+void HubConnection::view_present_backing_store(u64 view_id, u64 page_id, i32 bitmap_id, Gfx::IntSize size, double)
+{
+    auto* view = find_view(view_id);
+    if (!view || page_id != view->page_id) {
+        async_release_backing_store(page_id, bitmap_id);
+        return;
+    }
+    auto previous = view->front_bitmap_id;
+    view->front_bitmap_id = bitmap_id;
+    view->presented_size = size;
+    // An image the UI never got a frame of is ours to hand back; the UI hands back the ones it shows, once the Wayland
+    // compositor is done reading them.
+    if (previous >= 0 && previous != bitmap_id && !view->given_to_ui.contains(previous))
+        async_release_backing_store(page_id, previous);
+}
+
+void HubConnection::view_accept_presented_backing_store(u64 view_id, i32 bitmap_id, Gfx::IntRect)
+{
+    auto* view = find_view(view_id);
+    if (!view || bitmap_id != view->front_bitmap_id)
+        return;
+    auto image = view->images.find(bitmap_id);
+    if (image == view->images.end())
+        return;
+    auto bitmap = image->value->bitmap();
+    int fd = dup(bitmap->anonymous_buffer().fd());
+    if (fd < 0)
+        return;
+    auto size = view->presented_size.is_empty() ? bitmap->size() : view->presented_size;
+    view->given_to_ui.set(bitmap_id);
+    Bridge::post({
+        .kind = LB_EVENT_FRAME,
+        .view = view_id,
+        .fd = fd,
+        .page_id = view->page_id,
+        .bitmap_id = bitmap_id,
+        .width = min(size.width(), bitmap->width()),
+        .height = min(size.height(), bitmap->height()),
+        .stride = static_cast<i32>(bitmap->pitch()),
+        .buffer_height = bitmap->height(),
+    });
+}
+
+void HubConnection::view_clear_backing_stores(u64 view_id)
+{
+    auto* view = find_view(view_id);
+    if (!view)
+        return;
+    if (view->page_id != 0)
+        Bridge::post({ .kind = LB_EVENT_IMAGES_RETIRED, .view = view_id, .page_id = view->page_id, .bitmap_id = -1 });
+    view->images.clear();
+    view->given_to_ui.clear();
+    view->front_bitmap_id = -1;
+}
+
+// ---------------------------------------------------------------------------------------------------- state
+
+void HubConnection::report_text_input(u64 view_id, View const& view)
+{
+    auto const& ime = view.state.input_method_state;
+    lb_event event { .kind = LB_EVENT_TEXT_INPUT, .view = view_id, .a = ime.is_enabled ? 1 : 0 };
+    if (ime.caret_rect.has_value()) {
+        auto rect = ime.caret_rect->to_type<int>();
+        event.x = rect.x();
+        event.y = rect.y();
+        event.w = max(1, rect.width());
+        event.h = rect.height();
+    }
+    Bridge::post(event);
+}
+
+void HubConnection::report_state(u64 view_id, Hub::ViewState const& old_state, Hub::ViewState const& new_state)
+{
+    if (old_state.title != new_state.title)
+        Bridge::post_text(LB_EVENT_TITLE, view_id, new_state.title.to_utf8());
+    if (old_state.displayed_url != new_state.displayed_url || old_state.url != new_state.url) {
+        Bridge::post_text(LB_EVENT_URL, view_id, new_state.url.serialize());
+    }
+    if (old_state.is_loading != new_state.is_loading)
+        Bridge::post({ .kind = LB_EVENT_LOADING, .view = view_id, .a = new_state.is_loading ? 1 : 0 });
+    if (old_state.can_navigate_back != new_state.can_navigate_back || old_state.can_navigate_forward != new_state.can_navigate_forward)
+        Bridge::post({ .kind = LB_EVENT_HISTORY, .view = view_id, .a = new_state.can_navigate_back ? 1 : 0, .b = new_state.can_navigate_forward ? 1 : 0 });
+    if (old_state.page_background_color != new_state.page_background_color)
+        Bridge::post({ .kind = LB_EVENT_PAGE_BACKGROUND, .view = view_id, .a = new_state.page_background_color.value() });
+}
+
+void HubConnection::view_state_changed(u64 view_id, Hub::ViewState state)
+{
+    auto* view = find_view(view_id);
+    if (!view)
+        return;
+    report_state(view_id, view->state, state);
+    auto input_changed = view->state.input_method_state.is_enabled != state.input_method_state.is_enabled
+        || view->state.input_method_state.caret_rect != state.input_method_state.caret_rect;
+    view->state = move(state);
+    if (input_changed)
+        report_text_input(view_id, *view);
+}
+
+void HubConnection::view_title_change(u64 view_id, Utf16String title)
+{
+    if (auto* view = find_view(view_id)) {
+        view->state.title = title;
+        Bridge::post_text(LB_EVENT_TITLE, view_id, title.to_utf8());
+    }
+}
+
+void HubConnection::view_url_change(u64 view_id, URL::URL url)
+{
+    if (auto* view = find_view(view_id)) {
+        view->state.url = url;
+        Bridge::post_text(LB_EVENT_URL, view_id, url.serialize());
+    }
+}
+
+void HubConnection::view_loading_state_change(u64 view_id, bool is_loading)
+{
+    if (auto* view = find_view(view_id)) {
+        view->state.is_loading = is_loading;
+        Bridge::post({ .kind = LB_EVENT_LOADING, .view = view_id, .a = is_loading ? 1 : 0 });
+    }
+}
+
+void HubConnection::view_input_method_state_change(u64 view_id)
+{
+    if (auto* view = find_view(view_id))
+        report_text_input(view_id, *view);
+}
+
+void HubConnection::view_page_background_color_change(u64 view_id, Gfx::Color color)
+{
+    if (auto* view = find_view(view_id)) {
+        view->state.page_background_color = color;
+        Bridge::post({ .kind = LB_EVENT_PAGE_BACKGROUND, .view = view_id, .a = color.value() });
+    }
+}
+
+void HubConnection::view_web_content_crashed(u64 view_id, WebView::ViewImplementation::WebContentCrashReason)
+{
+    Bridge::post({ .kind = LB_EVENT_CRASHED, .view = view_id });
+}
+
+// ---------------------------------------------------------------------------------------------------- dialogs
+
+// The phone UI has no dialogs yet: an alert is shown as a notice, a confirm is accepted and a prompt is cancelled, so
+// that no page waits forever.
+void HubConnection::view_request_alert(u64 view_id, Utf16String message)
+{
+    Bridge::post_text(LB_EVENT_ALERT, view_id, message.to_utf8());
+    async_view_alert_closed(view_id);
+}
+
+void HubConnection::view_request_confirm(u64 view_id, Utf16String)
+{
+    async_view_confirm_closed(view_id, true);
+}
+
+void HubConnection::view_request_prompt(u64 view_id, Utf16String, Utf16String)
+{
+    async_view_prompt_closed(view_id, {});
+}
+
+// ---------------------------------------------------------------------------------------------------- app
+
+void HubConnection::app_quit_for_signal()
+{
+    Bridge::post({ .kind = LB_EVENT_QUIT });
+}
+
+}

@@ -1,0 +1,111 @@
+/*
+ * Copyright (c) 2026, the Ladybird Mobile contributors
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+// The C interface of libladybird-bridge: the phone browser's UI (a Rust app on kite's metro-ui toolkit) drives Ladybird
+// through it. The bridge runs Ladybird's event loop and the connection to the Hub on a thread of its own. Calls from the
+// UI are queued to that thread and return at once; what the Hub reports comes back as events, which the UI takes with
+// lb_next_event() whenever the bridge calls its wake function (from the bridge thread).
+//
+// Coordinates and sizes are in device pixels.
+
+#pragma once
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum lb_event_kind {
+    LB_EVENT_NONE = 0,
+    // A view exists (the answer to lb_create_view). view.
+    LB_EVENT_VIEW_CREATED = 1,
+    // A frame to show: a shared-memory BGRA image (WL_SHM_FORMAT_ARGB8888). fd is a new descriptor the UI owns (close it
+    // when done); width/height are the part of the image the frame covers, stride and buffer_height describe the whole
+    // image. The image may be shown again in later frames under the same page_id/bitmap_id. Once the UI shows a newer
+    // frame and no longer reads this one, it hands it back with lb_release_frame().
+    LB_EVENT_FRAME = 2,
+    // The images of page_id are gone: the UI drops whatever it made of them (it releases nothing for them).
+    LB_EVENT_IMAGES_RETIRED = 3,
+    LB_EVENT_TITLE = 4,   // text
+    LB_EVENT_URL = 5,     // text
+    LB_EVENT_LOADING = 6, // a = is loading
+    LB_EVENT_HISTORY = 7, // a = can go back, b = can go forward
+    // A text field has focus (a = 1) or lost it (a = 0); x/y/w/h is the caret, when known (w > 0).
+    LB_EVENT_TEXT_INPUT = 8,
+    LB_EVENT_ALERT = 9,   // text; the bridge has already answered it
+    LB_EVENT_CRASHED = 10,
+    LB_EVENT_PAGE_BACKGROUND = 11, // a = 0xAARRGGBB
+    LB_EVENT_QUIT = 12,
+};
+
+typedef struct lb_event {
+    int kind;
+    uint64_t view;
+    // LB_EVENT_FRAME / LB_EVENT_IMAGES_RETIRED
+    int fd;
+    uint64_t page_id;
+    int32_t bitmap_id;
+    int32_t width, height, stride, buffer_height;
+    // LB_EVENT_TITLE / URL / ALERT: UTF-8, owned by the UI (free it with lb_free)
+    char* text;
+    int64_t a, b;
+    int32_t x, y, w, h;
+} lb_event;
+
+typedef void (*lb_wake_fn)(void* user);
+
+// Starts the bridge thread: it starts the Hub (from argv[0]'s prefix) and connects. Returns 0 once connected.
+int lb_start(int argc, char const* const* argv, lb_wake_fn wake, void* user);
+// Takes the next event; returns 0 when there are none.
+int lb_next_event(lb_event* out);
+void lb_free(char* text);
+
+void lb_create_view(int width, int height, double device_pixel_ratio);
+void lb_set_viewport(uint64_t view, int width, int height, double device_pixel_ratio);
+void lb_set_visible(uint64_t view, int visible);
+void lb_load(uint64_t view, char const* user_input);
+void lb_history(uint64_t view, int delta);
+void lb_reload(uint64_t view);
+void lb_stop(uint64_t view);
+
+enum lb_pointer_kind {
+    LB_POINTER_DOWN = 0,
+    LB_POINTER_UP = 1,
+    LB_POINTER_MOVE = 2,
+    LB_POINTER_CANCEL = 3,
+};
+// A touch point (finger). id tells fingers apart.
+void lb_touch(uint64_t view, int kind, int x, int y, int id);
+enum lb_scroll_phase {
+    LB_SCROLL_NONE = 0,
+    LB_SCROLL_ONGOING = 1,
+    LB_SCROLL_MOMENTUM = 2,
+    LB_SCROLL_ENDED = 3,
+};
+// Scroll by (dx, dy) device pixels, as a touchpad would (precise deltas; positive dy scrolls down).
+void lb_scroll(uint64_t view, int x, int y, double dx, double dy, int phase);
+void lb_pinch(uint64_t view, int x, int y, double scale_delta, int continues);
+// Text from the on-screen keyboard, inserted at the caret.
+void lb_commit_text(uint64_t view, char const* utf8);
+enum lb_key {
+    LB_KEY_BACKSPACE = 1,
+    LB_KEY_ENTER = 2,
+    LB_KEY_TAB = 3,
+    LB_KEY_ESCAPE = 4,
+    LB_KEY_LEFT = 5,
+    LB_KEY_RIGHT = 6,
+    LB_KEY_UP = 7,
+    LB_KEY_DOWN = 8,
+};
+void lb_key(uint64_t view, int key);
+
+void lb_release_frame(uint64_t page_id, int32_t bitmap_id);
+void lb_quit(void);
+
+#ifdef __cplusplus
+}
+#endif

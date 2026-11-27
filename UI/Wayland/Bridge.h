@@ -1,0 +1,20 @@
+/*
+ * Copyright (c) 2026, the Ladybird Mobile contributors
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/StringView.h>
+#include <AK/Types.h>
+#include <UI/Wayland/LadybirdBridge.h>
+
+namespace Ladybird::Bridge {
+
+// Queues an event for the UI and wakes it. Called on the bridge thread.
+void post(lb_event);
+// An event with a copy of the text (UTF-8), for the UI to free with lb_free().
+void post_text(int kind, u64 view, StringView text);
+
+}
