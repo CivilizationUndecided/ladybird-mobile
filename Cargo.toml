@@ -43,6 +43,10 @@ members = [
 ]
 exclude = [
     "Libraries/LibJS/Flap",
+    # The kite phone frontend builds on its own (see UI/Kite/README.md).
+    "UI/Kite/browser",
+    "UI/Kite/metro-ui",
+    "UI/Kite/metro-tokens",
 ]
 resolver = "2"
 

@@ -1,0 +1,21 @@
+[package]
+name = "metro-ui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Metro client toolkit for kite apps: window, drawing, controls, pivot, lists, app bar, navigation"
+
+[dependencies]
+metro-tokens = { path = "../metro-tokens" }
+# Wayland client: window, shm buffers, touch. No xkbcommon: the only keys we
+# need (Escape = back, Backspace, Enter) are read as raw evdev codes.
+smithay-client-toolkit = { version = "0.19", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+# Same version SCTK uses: viewporter, fractional-scale (staging), text-input-v3 (unstable).
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+# Drawing (same libraries as the shell).
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd", "png-format"] }
+fontdue = "0.9"
+# Hinted rasterisation of small text (crisp at desktop densities).
+swash = { version = "0.2.10", default-features = false, features = ["render", "std"] }
+libc = "0.2"
