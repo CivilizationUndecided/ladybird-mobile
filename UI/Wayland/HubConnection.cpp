@@ -6,6 +6,7 @@
 
 #include <AK/Debug.h>
 #include <LibGfx/Bitmap.h>
+#include <LibGfx/Cursor.h>
 #include <UI/Wayland/Bridge.h>
 #include <UI/Wayland/HubConnection.h>
 
@@ -324,6 +325,59 @@ void HubConnection::view_web_content_crashed(u64 view_id, WebView::ViewImplement
     Bridge::post({ .kind = LB_EVENT_CRASHED, .view = view_id });
 }
 
+void HubConnection::view_cursor_change(u64 view_id, Gfx::Cursor cursor)
+{
+    // Pictures of the page's own (CSS url() cursors) are not shown: the arrow stands in for them.
+    auto kind = cursor.visit(
+        [](Gfx::StandardCursor standard) -> int {
+            switch (standard) {
+            case Gfx::StandardCursor::Hidden:
+                return LB_CURSOR_HIDDEN;
+            case Gfx::StandardCursor::Crosshair:
+            case Gfx::StandardCursor::Eyedropper:
+                return LB_CURSOR_CROSSHAIR;
+            case Gfx::StandardCursor::IBeam:
+                return LB_CURSOR_TEXT;
+            case Gfx::StandardCursor::ResizeHorizontal:
+            case Gfx::StandardCursor::ResizeColumn:
+                return LB_CURSOR_EW_RESIZE;
+            case Gfx::StandardCursor::ResizeVertical:
+            case Gfx::StandardCursor::ResizeRow:
+                return LB_CURSOR_NS_RESIZE;
+            case Gfx::StandardCursor::ResizeDiagonalTLBR:
+                return LB_CURSOR_NWSE_RESIZE;
+            case Gfx::StandardCursor::ResizeDiagonalBLTR:
+                return LB_CURSOR_NESW_RESIZE;
+            case Gfx::StandardCursor::Hand:
+            case Gfx::StandardCursor::DragLink:
+                return LB_CURSOR_POINTER;
+            case Gfx::StandardCursor::Help:
+                return LB_CURSOR_HELP;
+            case Gfx::StandardCursor::OpenHand:
+                return LB_CURSOR_GRAB;
+            case Gfx::StandardCursor::Drag:
+            case Gfx::StandardCursor::DragCopy:
+                return LB_CURSOR_GRABBING;
+            case Gfx::StandardCursor::Move:
+                return LB_CURSOR_MOVE;
+            case Gfx::StandardCursor::Wait:
+                return LB_CURSOR_WAIT;
+            case Gfx::StandardCursor::Progress:
+                return LB_CURSOR_PROGRESS;
+            case Gfx::StandardCursor::Disallowed:
+                return LB_CURSOR_NOT_ALLOWED;
+            case Gfx::StandardCursor::ZoomIn:
+                return LB_CURSOR_ZOOM_IN;
+            case Gfx::StandardCursor::ZoomOut:
+                return LB_CURSOR_ZOOM_OUT;
+            default:
+                return LB_CURSOR_DEFAULT;
+            }
+        },
+        [](Gfx::ImageCursor const&) -> int { return LB_CURSOR_DEFAULT; });
+    Bridge::post({ .kind = LB_EVENT_CURSOR, .view = view_id, .a = kind });
+}
+
 // ---------------------------------------------------------------------------------------------------- dialogs
 
 // The phone UI has no dialogs yet: an alert is shown as a notice, a confirm is accepted and a prompt is cancelled, so
@@ -393,6 +447,12 @@ void HubConnection::request_page_dumps()
 {
     for (auto const& it : m_views)
         async_view_request_page_dumps(it.key, 1);
+}
+
+void HubConnection::request_screenshots()
+{
+    for (auto const& it : m_views)
+        async_view_take_and_save_screenshot(it.key, WebView::ViewImplementation::ScreenshotType::Visible);
 }
 
 void HubConnection::view_page_dumps(u64 view_id, u64, Optional<String> dumps)

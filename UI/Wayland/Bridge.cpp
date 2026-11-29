@@ -24,6 +24,8 @@
 #include <LibWebCommon/WebView/Utilities.h>
 #include <LibWebView/SearchEngine.h>
 #include <LibWebView/URL.h>
+#include <LibWebView/UserAgent.h>
+#include <LibWebCommon/Loader/UserAgent.h>
 #include <UI/Wayland/Bridge.h>
 #include <UI/Wayland/HubConnection.h>
 
@@ -185,7 +187,7 @@ static Hub::UIInfo ui_info()
 
 static ErrorOr<ByteString> hub_executable_path()
 {
-    for (auto const& path : TRY(WebView::get_paths_for_helper_process("Hub"sv))) {
+    for (auto const& path : TRY(WebView::get_paths_for_helper_process("ladybird-hub"sv))) {
         if (!Core::System::access(path, X_OK).is_error())
             return path;
     }
@@ -208,7 +210,7 @@ static ErrorOr<void> connect_to_hub(Vector<ByteString> arguments)
     arguments.append(ByteString::formatted("--ui-pid={}", Core::System::getpid()));
 
     Core::ProcessSpawnOptions spawn_options {
-        .name = "Hub"sv,
+        .name = "ladybird-hub"sv,
         .executable = hub_path,
         .arguments = arguments,
     };
@@ -302,6 +304,11 @@ int lb_start(int argc, char const* const* argv, lb_wake_fn wake, void* user)
         Core::EventLoop::register_signal(SIGUSR1, [](int) {
             if (s_hub)
                 s_hub->request_page_dumps();
+        });
+        // SIGUSR2: save a screenshot of each page to ~/Downloads, for debugging.
+        Core::EventLoop::register_signal(SIGUSR2, [](int) {
+            if (s_hub)
+                s_hub->request_screenshots();
         });
         auto exit_code = event_loop.exec();
         post({ .kind = LB_EVENT_QUIT });
@@ -532,6 +539,205 @@ void lb_key(uint64_t view, int key)
             event.should_insert_text = type == Web::KeyEvent::Type::KeyDown && (key == LB_KEY_ENTER || key == LB_KEY_TAB);
             hub.async_view_enqueue_key_event(view, s_next_input_id++, move(event));
         }
+    });
+}
+
+static Web::UIEvents::KeyModifier web_modifiers(int modifiers)
+{
+    auto result = Web::UIEvents::KeyModifier::Mod_None;
+    if (modifiers & LB_MOD_SHIFT)
+        result |= Web::UIEvents::KeyModifier::Mod_Shift;
+    if (modifiers & LB_MOD_CTRL)
+        result |= Web::UIEvents::KeyModifier::Mod_Ctrl;
+    if (modifiers & LB_MOD_ALT)
+        result |= Web::UIEvents::KeyModifier::Mod_Alt;
+    if (modifiers & LB_MOD_SUPER)
+        result |= Web::UIEvents::KeyModifier::Mod_Super;
+    return result;
+}
+
+void lb_mouse(uint64_t view, int kind, int x, int y, int button, int buttons, int modifiers, int click_count)
+{
+    on_bridge_thread([=](HubConnection& hub) {
+        Web::MouseEvent event;
+        switch (kind) {
+        case LB_POINTER_DOWN:
+            event.type = Web::MouseEvent::Type::MouseDown;
+            break;
+        case LB_POINTER_UP:
+            event.type = Web::MouseEvent::Type::MouseUp;
+            break;
+        case LB_POINTER_CANCEL:
+            event.type = Web::MouseEvent::Type::MouseLeave;
+            break;
+        default:
+            event.type = Web::MouseEvent::Type::MouseMove;
+            break;
+        }
+        auto is_button_event = event.type == Web::MouseEvent::Type::MouseDown || event.type == Web::MouseEvent::Type::MouseUp;
+        // LibWeb cannot handle a press or release of no known button.
+        if (is_button_event && (button & 0x1f) == 0)
+            return;
+        event.position = { x, y };
+        event.screen_position = { x, y };
+        event.button = is_button_event ? static_cast<Web::UIEvents::MouseButton>(button & 0x1f) : Web::UIEvents::MouseButton::None;
+        event.buttons = static_cast<Web::UIEvents::MouseButton>(buttons & 0x1f);
+        event.modifiers = web_modifiers(modifiers);
+        event.click_count = is_button_event ? max(click_count, 1) : 0;
+        hub.async_view_enqueue_mouse_event(view, s_next_input_id++, move(event));
+    });
+}
+
+void lb_wheel(uint64_t view, int x, int y, double dx, double dy, int discrete, int modifiers)
+{
+    on_bridge_thread([=](HubConnection& hub) {
+        auto precision = discrete ? Web::WheelDeltaPrecision::Discrete : Web::WheelDeltaPrecision::Precise;
+        Web::MouseEvent event;
+        event.type = Web::MouseEvent::Type::MouseWheel;
+        event.position = { x, y };
+        event.screen_position = { x, y };
+        event.modifiers = web_modifiers(modifiers);
+        event.wheel_delta_x = dx;
+        event.wheel_delta_y = dy;
+        event.wheel_delta_precision = precision;
+        event.wheel_tick_120ths_x = Web::wheel_tick_120ths_from_pixel_delta(dx, precision);
+        event.wheel_tick_120ths_y = Web::wheel_tick_120ths_from_pixel_delta(dy, precision);
+        event.scroll_gesture_phase = Web::ScrollGesturePhase::None;
+        hub.async_view_enqueue_mouse_event(view, s_next_input_id++, move(event));
+    });
+}
+
+// The key code LibWeb expects: what the key types for characters (as the Qt UI reports Shift+1 as "!"), else the key.
+static Web::UIEvents::KeyCode key_code_for(int evdev_code, u32 code_point)
+{
+    using namespace Web::UIEvents;
+    if (code_point >= 'a' && code_point <= 'z')
+        return static_cast<KeyCode>(Key_A + (code_point - 'a'));
+    if (code_point >= 'A' && code_point <= 'Z')
+        return static_cast<KeyCode>(Key_A + (code_point - 'A'));
+    if (code_point >= '0' && code_point <= '9')
+        return static_cast<KeyCode>(Key_0 + (code_point - '0'));
+    switch (code_point) {
+    case ' ': return Key_Space;
+    case ')': return Key_RightParen;
+    case '!': return Key_ExclamationPoint;
+    case '@': return Key_AtSign;
+    case '#': return Key_Hashtag;
+    case '$': return Key_Dollar;
+    case '%': return Key_Percent;
+    case '^': return Key_Circumflex;
+    case '&': return Key_Ampersand;
+    case '*': return Key_Asterisk;
+    case '(': return Key_LeftParen;
+    case '+': return Key_Plus;
+    case '-': return Key_Minus;
+    case '/': return Key_Slash;
+    case ',': return Key_Comma;
+    case '.': return Key_Period;
+    case ':': return Key_Colon;
+    case '"': return Key_DoubleQuote;
+    case '\'': return Key_Apostrophe;
+    case ';': return Key_Semicolon;
+    case '<': return Key_LessThan;
+    case '=': return Key_Equal;
+    case '>': return Key_GreaterThan;
+    case '?': return Key_QuestionMark;
+    case '[': return Key_LeftBracket;
+    case ']': return Key_RightBracket;
+    case '\\': return Key_Backslash;
+    case '_': return Key_Underscore;
+    case '{': return Key_LeftBrace;
+    case '}': return Key_RightBrace;
+    case '|': return Key_Pipe;
+    case '~': return Key_Tilde;
+    case '`': return Key_Backtick;
+    default: break;
+    }
+    if (evdev_code >= 59 && evdev_code <= 68) // F1..F10
+        return static_cast<KeyCode>(Key_F1 + (evdev_code - 59));
+    switch (evdev_code) {
+    case 1: return Key_Escape;
+    case 14: return Key_Backspace;
+    case 15: return Key_Tab;
+    case 28: case 96: return Key_Return;
+    case 29: return Key_LeftControl;
+    case 97: return Key_RightControl;
+    case 42: return Key_LeftShift;
+    case 54: return Key_RightShift;
+    case 56: return Key_LeftAlt;
+    case 100: return Key_RightAlt;
+    case 58: return Key_CapsLock;
+    case 69: return Key_NumLock;
+    case 70: return Key_ScrollLock;
+    case 87: return Key_F11;
+    case 88: return Key_F12;
+    case 99: return Key_PrintScreen;
+    case 102: return Key_Home;
+    case 103: return Key_Up;
+    case 104: return Key_PageUp;
+    case 105: return Key_Left;
+    case 106: return Key_Right;
+    case 107: return Key_End;
+    case 108: return Key_Down;
+    case 109: return Key_PageDown;
+    case 110: return Key_Insert;
+    case 111: return Key_Delete;
+    case 119: return Key_PauseBreak;
+    case 125: return Key_LeftSuper;
+    case 126: return Key_RightSuper;
+    case 127: return Key_Menu;
+    case 158: return Key_BrowserBack;
+    case 159: return Key_BrowserForward;
+    case 173: return Key_BrowserRefresh;
+    default: return Key_Invalid;
+    }
+}
+
+void lb_keyboard(uint64_t view, int down, int evdev_code, uint32_t code_point, int modifiers, int repeat)
+{
+    on_bridge_thread([=](HubConnection& hub) {
+        auto key = key_code_for(evdev_code, code_point);
+        u32 point = code_point;
+        // Keys that type control characters, as the other UIs send them.
+        switch (key) {
+        case Web::UIEvents::Key_Return:
+            point = '\n';
+            break;
+        case Web::UIEvents::Key_Tab:
+            point = '\t';
+            break;
+        case Web::UIEvents::Key_Backspace:
+            point = 8;
+            break;
+        default:
+            break;
+        }
+        if (key == Web::UIEvents::Key_Invalid && point == 0)
+            return;
+        Web::KeyEvent event;
+        event.type = down ? Web::KeyEvent::Type::KeyDown : Web::KeyEvent::Type::KeyUp;
+        event.key = key;
+        event.modifiers = web_modifiers(modifiers);
+        if (evdev_code >= 71 && evdev_code <= 83)
+            event.modifiers |= Web::UIEvents::KeyModifier::Mod_Keypad;
+        event.code_point = point;
+        event.repeat = repeat != 0;
+        // Text goes in for keys that type something, unless Ctrl or Alt make them a shortcut. (Backspace is an
+        // editing key, not text.)
+        auto types_text = point != 0 && point != 8 && key != Web::UIEvents::Key_Escape && (point >= ' ' || point == '\n' || point == '\t');
+        event.should_insert_text = down && types_text && !(modifiers & (LB_MOD_CTRL | LB_MOD_ALT | LB_MOD_SUPER));
+        hub.async_view_enqueue_key_event(view, s_next_input_id++, move(event));
+    });
+}
+
+void lb_set_user_agent(char const* preset)
+{
+    auto name = ByteString(preset ? preset : "");
+    on_bridge_thread([name = move(name)](HubConnection& hub) {
+        StringView user_agent = Web::default_user_agent;
+        if (auto normalized = WebView::normalize_user_agent_name(name); normalized.has_value())
+            user_agent = *WebView::user_agents.get(*normalized);
+        hub.async_set_user_agent_string(MUST(String::from_utf8(user_agent)));
     });
 }
 

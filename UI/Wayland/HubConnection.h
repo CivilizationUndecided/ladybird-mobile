@@ -32,6 +32,8 @@ public:
     void did_create_view(u64 view_id, Hub::ViewState);
     // Debugging: ask each view for its page dumps (DOM, layout); they are written to /tmp/kite-browser-dump.txt.
     void request_page_dumps();
+    // Debugging: save a screenshot of what each view shows (to ~/Downloads, as screenshot-<date>.png).
+    void request_screenshots();
 
 private:
     struct View {

@@ -52,6 +52,29 @@ enum lb_event_kind {
     // 3 canceled, 4 failed), a = bytes so far, b = total bytes (-1 unknown), text = "url\ndestination\nerror".
     LB_EVENT_DOWNLOAD = 17,
     LB_EVENT_DOWNLOAD_REMOVED = 18, // page_id = its id
+    // The page wants another mouse cursor over it: a = enum lb_cursor.
+    LB_EVENT_CURSOR = 19,
+};
+
+enum lb_cursor {
+    LB_CURSOR_DEFAULT = 0,
+    LB_CURSOR_POINTER = 1, // a hand, over links
+    LB_CURSOR_TEXT = 2,
+    LB_CURSOR_CROSSHAIR = 3,
+    LB_CURSOR_MOVE = 4,
+    LB_CURSOR_WAIT = 5,
+    LB_CURSOR_PROGRESS = 6,
+    LB_CURSOR_NOT_ALLOWED = 7,
+    LB_CURSOR_EW_RESIZE = 8,
+    LB_CURSOR_NS_RESIZE = 9,
+    LB_CURSOR_NWSE_RESIZE = 10,
+    LB_CURSOR_NESW_RESIZE = 11,
+    LB_CURSOR_GRAB = 12,
+    LB_CURSOR_GRABBING = 13,
+    LB_CURSOR_HELP = 14,
+    LB_CURSOR_HIDDEN = 15,
+    LB_CURSOR_ZOOM_IN = 16,
+    LB_CURSOR_ZOOM_OUT = 17,
 };
 
 typedef struct lb_event {
@@ -129,6 +152,33 @@ enum lb_key {
     LB_KEY_DOWN = 8,
 };
 void lb_key(uint64_t view, int key);
+
+// A mouse (a docked desktop), as opposed to lb_touch's fingers.
+enum lb_modifier {
+    LB_MOD_SHIFT = 1,
+    LB_MOD_CTRL = 2,
+    LB_MOD_ALT = 4,
+    LB_MOD_SUPER = 8,
+};
+enum lb_mouse_button {
+    LB_BUTTON_LEFT = 1,
+    LB_BUTTON_RIGHT = 2,
+    LB_BUTTON_MIDDLE = 4,
+    LB_BUTTON_BACK = 8,
+    LB_BUTTON_FORWARD = 16,
+};
+// kind: LB_POINTER_DOWN / UP (button = the one that changed) / MOVE / CANCEL (the mouse left the page). buttons = the
+// buttons held after the event; click_count counts quick clicks at one place (2 = double click).
+void lb_mouse(uint64_t view, int kind, int x, int y, int button, int buttons, int modifiers, int click_count);
+// A mouse wheel turned by (dx, dy) device pixels; discrete = notches of a wheel (else a touchpad's precise deltas).
+void lb_wheel(uint64_t view, int x, int y, double dx, double dy, int discrete, int modifiers);
+// A key of a hardware keyboard went down (down = 1, repeat = 1 for auto-repeat) or up. evdev_code = the Linux key code
+// (KEY_*), code_point = the character it types (0 for none), modifiers = enum lb_modifier.
+void lb_keyboard(uint64_t view, int down, int evdev_code, uint32_t code_point, int modifiers, int repeat);
+
+// The user agent pages see from the next load on: one of Ladybird's presets by name ("Chrome Android Mobile",
+// "Chrome Linux Desktop", ...), or Ladybird's own for NULL or an unknown name.
+void lb_set_user_agent(char const* preset);
 
 void lb_release_frame(uint64_t page_id, int32_t bitmap_id);
 // Change settings: a JSON object of the members to change, nested as in the settings JSON (null removes a member).
