@@ -29,6 +29,7 @@ static_assert(offsetof(GCCellTypeInfo, finalize) == offsetof(CellTypeInfo, final
 static_assert(offsetof(GCCellTypeInfo, destroy) == offsetof(CellTypeInfo, destroy));
 static_assert(offsetof(GCCellTypeInfo, external_memory_size) == offsetof(CellTypeInfo, external_memory_size));
 static_assert(offsetof(GCCellTypeInfo, class_name) == offsetof(CellTypeInfo, class_name));
+static_assert(offsetof(GCCellTypeInfo, traced_on_owner_thread) == offsetof(CellTypeInfo, traced_on_owner_thread));
 static_assert(sizeof(CellKind) == sizeof(uint8_t));
 
 static_assert(GC_CELL_KIND_OTHER == to_underlying(CellKind::Other));
@@ -333,6 +334,11 @@ void gc_heap_enqueue_post_gc_task(GCHeap* heap, GCCallback callback, void* conte
     as_heap(heap).enqueue_post_gc_task([callback, context] { callback(context); });
 }
 
+void gc_heap_enqueue_post_move_task(GCHeap* heap, GCCallback callback, void* context)
+{
+    as_heap(heap).enqueue_post_move_task([callback, context] { callback(context); });
+}
+
 void gc_heap_register_sweep_callback(GCHeap* heap, GCCallback callback, void* context)
 {
     as_heap(heap).register_sweep_callback([callback, context] { callback(context); });
@@ -398,6 +404,11 @@ GCCell** gc_heap_allocator_local_free_list(GCHeap* heap, GCAllocator* allocator)
 #endif
 }
 
+GCHeap* gc_cell_heap(GCCell const* cell)
+{
+    return reinterpret_cast<GCHeap*>(&HeapBlockBase::from_cell(reinterpret_cast<Cell const*>(cell))->heap());
+}
+
 void* gc_cell_heap_context(GCCell const* cell)
 {
     return CAPI::foreign_context(HeapBlockBase::from_cell(reinterpret_cast<Cell const*>(cell))->heap());
@@ -455,6 +466,11 @@ GCWeakImpl* gc_heap_create_weak_impl(GCHeap* heap, GCCell* cell)
     // NB: A weak impl without references is reclaimed by the next weak block sweep.
     impl->ref();
     return as_gc_weak_impl(impl);
+}
+
+GCWeakImpl* gc_cell_create_weak_impl(GCCell* cell)
+{
+    return gc_heap_create_weak_impl(gc_cell_heap(cell), cell);
 }
 
 GCWeakImpl* gc_weak_impl_null(void)
@@ -518,6 +534,16 @@ void gc_marker_visit_ephemeron_without_pinning(GCMarker* marker, GCCell* key, GC
 void gc_marker_visit_member(GCMarker* marker, uint32_t const* slot)
 {
     FFI::rust_gc_marker_visit_member(reinterpret_cast<FFI::Marker*>(marker), slot);
+}
+
+void gc_marker_visit_owned_member(GCMarker* marker, uint32_t const* slot)
+{
+    FFI::rust_gc_marker_visit_owned_member(reinterpret_cast<FFI::Marker*>(marker), slot);
+}
+
+void gc_marker_visit_owned_cell_pointer(GCMarker* marker, uintptr_t const* slot)
+{
+    FFI::rust_gc_marker_visit_owned_cell_pointer(reinterpret_cast<FFI::Marker*>(marker), slot);
 }
 
 void gc_marker_visit_interior_pointer(GCMarker* marker, uintptr_t const* slot, GCCell* cell)

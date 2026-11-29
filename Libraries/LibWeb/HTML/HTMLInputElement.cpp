@@ -98,8 +98,6 @@ bool is_integral_multiple(double value, double step)
 
 namespace Web::HTML {
 
-GC_DEFINE_ALLOCATOR(HTMLInputElement);
-
 static GC::Ref<DOM::Event> create_event_for_element(HTMLElement& element, Utf16FlyString const& event_name, DOM::EventInit const& event_init = {})
 {
     return DOM::Event::create(
@@ -108,8 +106,8 @@ static GC::Ref<DOM::Event> create_event_for_element(HTMLElement& element, Utf16F
         HighResolutionTime::current_high_resolution_time(relevant_global_object(element)));
 }
 
-HTMLInputElement::HTMLInputElement(DOM::Document& document, DOM::QualifiedName qualified_name)
-    : HTMLElement(document, move(qualified_name))
+HTMLInputElement::HTMLInputElement(DOM::RustMadePrefix prefix)
+    : HTMLElement(prefix)
 {
 }
 
@@ -406,30 +404,30 @@ FileFilter HTMLInputElement::parse_accept_attribute() const
 }
 
 // https://html.spec.whatwg.org/multipage/input.html#show-the-picker,-if-applicable
-static void show_the_picker_if_applicable(HTMLInputElement& element)
+void HTMLInputElement::show_the_picker_if_applicable()
 {
     // To show the picker, if applicable for an input element element:
 
     // 1. If element's relevant global object does not have transient activation, then return.
-    auto* relevant_window = window_from_global_object(relevant_global_object(element));
+    auto* relevant_window = window_from_global_object(relevant_global_object(*this));
     if (!relevant_window)
         return;
     if (!relevant_window->has_transient_activation())
         return;
 
     // 2. If element is not mutable, then return.
-    if (!element.is_mutable())
+    if (!is_mutable())
         return;
 
     // 3. Consume user activation given element's relevant global object.
     relevant_window->consume_user_activation();
 
     // 4. If element does not support a picker, then return.
-    if (!element.supports_a_picker())
+    if (!supports_a_picker())
         return;
 
     // 5. If element is an input element and element's type attribute is in the File Upload state, then run these steps in parallel:
-    if (element.type_state() == HTMLInputElement::TypeAttributeState::FileUpload) {
+    if (type_state() == TypeAttributeState::FileUpload) {
         // NOTE: These steps cannot be fully implemented here, and must be done in the PageClient when the response comes back from the PageHost
         //       See: ViewImplementation::on_request_file_picker, Page::did_request_file_picker(), Page::file_picker_closed()
 
@@ -444,12 +442,12 @@ static void show_the_picker_if_applicable(HTMLInputElement& element)
             //    Files can be from the filesystem or created on the fly, e.g., a picture taken from a camera connected
             //    to the user's device.
             // 2. Wait for the user to have made their selection.
-            auto accepted_file_types = element.parse_accept_attribute();
-            auto allow_multiple_files = element.has_attribute(HTML::AttributeNames::multiple) ? AllowMultipleFiles::Yes : AllowMultipleFiles::No;
-            auto weak_element = GC::Weak<HTMLInputElement> { element };
+            auto accepted_file_types = parse_accept_attribute();
+            auto allow_multiple_files = has_attribute(HTML::AttributeNames::multiple) ? AllowMultipleFiles::Yes : AllowMultipleFiles::No;
+            auto weak_element = GC::Weak<HTMLInputElement> { *this };
 
-            element.set_is_open(true);
-            element.document().page().did_request_file_picker(weak_element, accepted_file_types, allow_multiple_files);
+            set_is_open(true);
+            document().page().did_request_file_picker(weak_element, accepted_file_types, allow_multiple_files);
         }
         // 4. If dismissed is true or if the user dismissed the prompt without changing their selection,
         //    then queue an element task on the user interaction task source given element to fire an event named cancel at element,
@@ -469,15 +467,15 @@ static void show_the_picker_if_applicable(HTMLInputElement& element)
     //    (If this closes a file selection picker, then per the above that will lead to firing either input and change
     //    events, or a cancel event.)
     else {
-        if (element.type_state() == HTMLInputElement::TypeAttributeState::Color) {
-            auto weak_element = GC::Weak<HTMLInputElement> { element };
-            element.set_is_open(true);
-            element.document().page().did_request_color_picker(weak_element, element.value_as_color());
-        } else if (element.has_date_picker()) {
-            auto weak_element = GC::Weak<HTMLInputElement> { element };
-            element.set_is_open(true);
-            element.document().page().did_request_date_picker(weak_element, element.type().to_utf16_string(), element.value(),
-                element.get_attribute(AttributeNames::min).value_or({}), element.get_attribute(AttributeNames::max).value_or({}));
+        if (type_state() == TypeAttributeState::Color) {
+            auto weak_element = GC::Weak<HTMLInputElement> { *this };
+            set_is_open(true);
+            document().page().did_request_color_picker(weak_element, value_as_color());
+        } else if (has_date_picker()) {
+            auto weak_element = GC::Weak<HTMLInputElement> { *this };
+            set_is_open(true);
+            document().page().did_request_date_picker(weak_element, type().to_utf16_string(), value(),
+                get_attribute(AttributeNames::min).value_or({}), get_attribute(AttributeNames::max).value_or({}));
         }
     }
 }
@@ -507,7 +505,7 @@ WebIDL::ExceptionOr<void> HTMLInputElement::show_picker()
     }
 
     // 4. Show the picker, if applicable, for this.
-    show_the_picker_if_applicable(*this);
+    show_the_picker_if_applicable();
     return {};
 }
 
@@ -554,7 +552,7 @@ WebIDL::ExceptionOr<void> HTMLInputElement::run_input_activation_behavior(DOM::E
         // 3. Submit the element's form owner from the element with userInvolvement set to event's user navigation involvement.
         TRY(form->submit_form(*this, { .user_involvement = user_navigation_involvement(event) }));
     } else if (type_state() == TypeAttributeState::FileUpload || type_state() == TypeAttributeState::Color) {
-        show_the_picker_if_applicable(*this);
+        show_the_picker_if_applicable();
     }
     // https://html.spec.whatwg.org/multipage/input.html#image-button-state-(type=image):input-activation-behavior
     else if (type_state() == TypeAttributeState::ImageButton) {
@@ -601,9 +599,11 @@ WebIDL::ExceptionOr<void> HTMLInputElement::run_input_activation_behavior(DOM::E
     return {};
 }
 
-void HTMLInputElement::did_edit_text_node(Utf16FlyString const& input_type, Optional<Utf16String> const& data, Utf16View)
+void HTMLInputElement::did_edit_text_node(Utf16FlyString const& input_type, Optional<Utf16String> const& data, Utf16View previous_value)
 {
     m_dirty_value = true;
+    if (relevant_value() != previous_value)
+        set_value_was_last_changed_by_user_edit(true);
     m_has_uncommitted_changes = true;
 
     CSS::Invalidation::invalidate_style_after_validity_change(*this);
@@ -763,6 +763,7 @@ WebIDL::ExceptionOr<void> HTMLInputElement::set_relevant_value(Utf16View value)
     // https://html.spec.whatwg.org/multipage/input.html#number-state-(type=number)
     // If the user agent provides a user interface for selecting a number, then the value must be set to the best
     // representation of the number representing the user's selection as a floating-point number.
+    auto old_value = move(m_value);
     if (type_state() == TypeAttributeState::Number) {
         m_value = {};
         if (auto parsed = parse_floating_point_number(value); parsed.has_value() && isfinite(*parsed))
@@ -770,6 +771,10 @@ WebIDL::ExceptionOr<void> HTMLInputElement::set_relevant_value(Utf16View value)
     } else {
         m_value = value_sanitization_algorithm(value);
     }
+
+    // AD-HOC: Changing the value may change which validity pseudo-classes match.
+    if (m_value != old_value)
+        CSS::Invalidation::invalidate_style_after_validity_change(*this);
 
     update_text_input_decorations();
     return {};
@@ -795,6 +800,7 @@ WebIDL::ExceptionOr<void> HTMLInputElement::set_value(Utf16View value)
 
         // 3. Set the element's dirty value flag to true.
         m_dirty_value = true;
+        set_value_was_last_changed_by_user_edit(false);
 
         // 4. Invoke the value sanitization algorithm, if the element's type attribute's current state defines one.
         auto sanitized_value = value_sanitization_algorithm(value);
@@ -1384,8 +1390,8 @@ void HTMLInputElement::create_text_input_shadow_tree()
             }),
             0, Utf16FlyString {}, &HTML::relevant_realm(*this));
         auto step_up_callback = GC::Heap::the().allocate<WebIDL::CallbackType>(*up_callback_function, HTML::relevant_realm(*this));
-        m_up_button_element->add_event_listener_without_options(UIEvents::EventNames::mousedown, DOM::IDLEventListener::create(step_up_callback));
-        m_up_button_element->add_event_listener_without_options(UIEvents::EventNames::mouseup, DOM::IDLEventListener::create(mouseup_callback));
+        m_up_button_element->add_event_listener(UIEvents::EventNames::mousedown, DOM::IDLEventListener::create(step_up_callback), {});
+        m_up_button_element->add_event_listener(UIEvents::EventNames::mouseup, DOM::IDLEventListener::create(mouseup_callback), {});
 
         // Down button
         m_down_button_element = MUST(DOM::create_element(document(), HTML::TagNames::button, Namespace::HTML));
@@ -1411,8 +1417,8 @@ void HTMLInputElement::create_text_input_shadow_tree()
             }),
             0, Utf16FlyString {}, &HTML::relevant_realm(*this));
         auto step_down_callback = GC::Heap::the().allocate<WebIDL::CallbackType>(*down_callback_function, HTML::relevant_realm(*this));
-        m_down_button_element->add_event_listener_without_options(UIEvents::EventNames::mousedown, DOM::IDLEventListener::create(step_down_callback));
-        m_down_button_element->add_event_listener_without_options(UIEvents::EventNames::mouseup, DOM::IDLEventListener::create(mouseup_callback));
+        m_down_button_element->add_event_listener(UIEvents::EventNames::mousedown, DOM::IDLEventListener::create(step_down_callback), {});
+        m_down_button_element->add_event_listener(UIEvents::EventNames::mouseup, DOM::IDLEventListener::create(mouseup_callback), {});
     }
 
     if (has_date_picker()) {
@@ -1437,12 +1443,12 @@ void HTMLInputElement::create_text_input_shadow_tree()
 
         auto open_picker_function = JS::NativeFunction::create(
             HTML::relevant_realm(*this), GC::create_function<JS::ThrowCompletionOr<JS::Value>(JS::VM&)>(GC::Heap::the(), GC::captures(*this), [](auto& self, JS::VM&) {
-                show_the_picker_if_applicable(self);
+                self.show_the_picker_if_applicable();
                 return JS::js_undefined();
             }),
             0, Utf16FlyString {}, &HTML::relevant_realm(*this));
         auto open_picker_callback = GC::Heap::the().allocate<WebIDL::CallbackType>(*open_picker_function, HTML::relevant_realm(*this));
-        picker_indicator->add_event_listener_without_options(UIEvents::EventNames::click, DOM::IDLEventListener::create(open_picker_callback));
+        picker_indicator->add_event_listener(UIEvents::EventNames::click, DOM::IDLEventListener::create(open_picker_callback), {});
     }
 
     update_text_input_shadow_tree();
@@ -1490,14 +1496,14 @@ void HTMLInputElement::create_file_input_shadow_tree()
     m_file_label->set_attribute_value(HTML::AttributeNames::style, "padding-left: 4px;"_utf16);
 
     auto on_button_click = GC::create_function<JS::ThrowCompletionOr<JS::Value>(JS::VM&)>(GC::Heap::the(), GC::captures(*this), [](auto& self, JS::VM&) {
-        show_the_picker_if_applicable(self);
+        self.show_the_picker_if_applicable();
         return JS::js_undefined();
     });
 
     auto& realm = HTML::relevant_realm(*this);
     auto on_button_click_function = JS::NativeFunction::create(realm, on_button_click, 0, Utf16FlyString {}, &realm);
     auto on_button_click_callback = GC::Heap::the().allocate<WebIDL::CallbackType>(on_button_click_function, realm);
-    m_file_button->add_event_listener_without_options(UIEvents::EventNames::click, DOM::IDLEventListener::create(on_button_click_callback));
+    m_file_button->add_event_listener(UIEvents::EventNames::click, DOM::IDLEventListener::create(on_button_click_callback), {});
 
     update_file_input_shadow_tree();
 
@@ -1657,8 +1663,8 @@ void HTMLInputElement::start_slider_drag(CSSPixelPoint viewport_position)
     m_slider_drag_mouseup_listener = DOM::IDLEventListener::create(GC::Heap::the().allocate<WebIDL::CallbackType>(*mouseup_callback_function, realm));
 
     auto& window = relevant_window(*this);
-    window.add_event_listener_without_options(UIEvents::EventNames::mousemove, *m_slider_drag_mousemove_listener);
-    window.add_event_listener_without_options(UIEvents::EventNames::mouseup, *m_slider_drag_mouseup_listener);
+    window.add_event_listener(UIEvents::EventNames::mousemove, m_slider_drag_mousemove_listener, {});
+    window.add_event_listener(UIEvents::EventNames::mouseup, m_slider_drag_mouseup_listener, {});
 }
 
 void HTMLInputElement::set_slider_value_from_position(CSSPixelPoint viewport_position)
@@ -1683,9 +1689,9 @@ void HTMLInputElement::end_slider_drag()
 {
     auto& window = relevant_window(*this);
     if (m_slider_drag_mousemove_listener)
-        window.remove_event_listener_without_options(UIEvents::EventNames::mousemove, *m_slider_drag_mousemove_listener);
+        window.remove_event_listener(UIEvents::EventNames::mousemove, m_slider_drag_mousemove_listener, {});
     if (m_slider_drag_mouseup_listener)
-        window.remove_event_listener_without_options(UIEvents::EventNames::mouseup, *m_slider_drag_mouseup_listener);
+        window.remove_event_listener(UIEvents::EventNames::mouseup, m_slider_drag_mouseup_listener, {});
     m_slider_drag_mousemove_listener = nullptr;
     m_slider_drag_mouseup_listener = nullptr;
 }
@@ -1819,6 +1825,8 @@ void HTMLInputElement::suggestions_source_element_did_change()
 
 void HTMLInputElement::did_receive_focus()
 {
+    web_authentication_field_received_focus(document().last_focus_trigger());
+
     if (!m_date_time_fields.is_empty()) {
         // NB: Keyboard focus starts at the first field; a click picks the field it lands on.
         if (document().last_focus_trigger() == FocusTrigger::Key)
@@ -1896,6 +1904,7 @@ void HTMLInputElement::form_associated_element_attribute_changed(Utf16FlyString 
     } else if (name == HTML::AttributeNames::value) {
         if (!m_dirty_value) {
             auto old_value = move(m_value);
+            set_value_was_last_changed_by_user_edit(false);
 
             if (value.has_value())
                 m_value = value_sanitization_algorithm(*value);
@@ -2005,6 +2014,7 @@ void HTMLInputElement::type_attribute_changed(TypeAttributeState old_state, Type
         else
             m_value = {};
         m_dirty_value = false;
+        set_value_was_last_changed_by_user_edit(false);
     }
 
     // 3. Otherwise, if the previous state of the element's type attribute put the value IDL attribute in any mode other
@@ -2537,6 +2547,7 @@ void HTMLInputElement::reset_algorithm()
     // The reset algorithm for input elements is to set its user validity, dirty value flag, and dirty checkedness flag back to false,
     m_user_validity = false;
     m_dirty_value = false;
+    set_value_was_last_changed_by_user_edit(false);
 
     // set the value of the element to the value of the value content attribute, if there is one, or the empty string otherwise,
     auto old_value = move(m_value);
@@ -2771,6 +2782,7 @@ WebIDL::ExceptionOr<void> HTMLInputElement::cloned(DOM::Node& copy, bool subtree
     auto& input_clone = as<HTMLInputElement>(copy);
     input_clone.m_value = m_value;
     input_clone.m_dirty_value = m_dirty_value;
+    input_clone.set_value_was_last_changed_by_user_edit(value_was_last_changed_by_user_edit());
     input_clone.m_checked = m_checked;
     input_clone.m_dirty_checkedness = m_dirty_checkedness;
     input_clone.m_indeterminateness = m_indeterminateness;
@@ -2908,6 +2920,52 @@ WebIDL::ExceptionOr<void> HTMLInputElement::set_max_length(WebIDL::Long value)
     // The maxLength IDL attribute must reflect the maxlength content attribute, limited to only non-negative numbers.
     set_attribute_value(HTML::AttributeNames::maxlength, Utf16String::from_utf8(TRY(convert_non_negative_integer_to_string(value))));
     return {};
+}
+
+// https://html.spec.whatwg.org/multipage/input.html#do-not-apply
+static bool minlength_and_maxlength_apply(HTMLInputElement::TypeAttributeState state)
+{
+    switch (state) {
+    case HTMLInputElement::TypeAttributeState::Text:
+    case HTMLInputElement::TypeAttributeState::Search:
+    case HTMLInputElement::TypeAttributeState::Telephone:
+    case HTMLInputElement::TypeAttributeState::URL:
+    case HTMLInputElement::TypeAttributeState::Email:
+    case HTMLInputElement::TypeAttributeState::Password:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#setting-minimum-input-length-requirements:-the-minlength-attribute
+bool HTMLInputElement::suffering_from_being_too_short() const
+{
+    if (!minlength_and_maxlength_apply(type_state()))
+        return false;
+
+    // Constraint validation: If an element has a minimum allowed value length, its dirty value flag is true, its value
+    // was last changed by a user edit (as opposed to a change made by a script), its value is not the empty string, and
+    // the length of the element's API value is less than the element's minimum allowed value length, then the element
+    // is suffering from being too short.
+    auto minimum_length = min_length();
+    return minimum_length >= 0 && m_dirty_value && value_was_last_changed_by_user_edit() && !m_value.is_empty()
+        && m_value.length_in_code_units() < static_cast<size_t>(minimum_length);
+}
+
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#limiting-user-input-length:-the-maxlength-attribute
+bool HTMLInputElement::suffering_from_being_too_long() const
+{
+    if (!minlength_and_maxlength_apply(type_state()))
+        return false;
+
+    // Constraint validation: If an element has a maximum allowed value length, its dirty value flag is true, its value
+    // was last changed by a user edit (as opposed to a change made by a script), and the length of the element's API
+    // value is greater than the element's maximum allowed value length, then the element is suffering from being too
+    // long.
+    auto maximum_length = max_length();
+    return maximum_length >= 0 && m_dirty_value && value_was_last_changed_by_user_edit()
+        && m_value.length_in_code_units() > static_cast<size_t>(maximum_length);
 }
 
 // https://html.spec.whatwg.org/multipage/input.html#dom-input-minlength

@@ -10,11 +10,11 @@ use core::mem::offset_of;
 use core::ptr::NonNull;
 use std::collections::HashMap;
 
-use super::capi::{self, GCAllocator, GCGatherRootsCallback, GCHeap, GCLayout};
+use libgc_api::capi::{self, GCAllocator, GCGatherRootsCallback, GCHeap, GCLayout};
+
 use super::class::{BLOCK_CLASS_OFFSET, BLOCK_CLASS_TAIL_TAG, BLOCK_SIZE, CellTypeInfo, Class, GcCell, MIN_CELL_SIZE};
 use super::class_id::{CLASS_COUNT, ClassId};
 use super::defer_gc::DeferGc;
-use super::weak::WEAK_IMPL_POINTER_OFFSET;
 use crate::build_configuration::{HEAP_REGION_OFFSET_MASK, PRIMITIVE_STORAGE_CAGE_OFFSET_MASK};
 use crate::layout::cell::{CellHeader, Gc};
 
@@ -83,8 +83,9 @@ impl HeapAllocator {
     }
 }
 
-/// The allocator of a class derived at run time, which only the cells of that class come from, as each C++ class that
-/// declares GC_DECLARE_ALLOCATOR has one of its own. It belongs to the heap that created it and lives as long as it.
+/// The allocator that the cells of a class derived at run time come from: one that the class shares with the other
+/// classes of its layout, or for the class of an embedder's cells, one of its own, as each C++ class that declares
+/// GC_DECLARE_ALLOCATOR has. It belongs to the heap that created it and lives as long as it.
 #[derive(Clone, Copy)]
 pub struct RuntimeClassAllocator {
     class: &'static Class,
@@ -204,6 +205,11 @@ impl Heap {
 
     /// Where the head of the local free list of the allocator of `class` is, for code that allocates its cells itself.
     pub fn local_free_list_of(&self, class: &'static Class) -> Option<NonNull<*mut c_void>> {
+        assert!(
+            !class.shares_allocator(),
+            "a {} keeps its class after it, which only Heap::allocate() writes",
+            class.name
+        );
         self.allocator_for(class).local_free_list()
     }
 
@@ -242,6 +248,23 @@ impl Heap {
     pub fn allocate<T: GcCell>(&self, build: impl FnOnce(&DeferGc<'_>) -> T) -> Gc<T> {
         const { assert!(size_of::<T>() >= MIN_CELL_SIZE) };
         let allocator = self.allocator_for(T::CLASS);
+        if T::CLASS.shares_allocator() {
+            let initialize_tail = |tail: *mut u8| {
+                // SAFETY: A cell of a shared allocator has room for its class right after the T, 8-byte aligned.
+                unsafe { tail.cast::<&'static Class>().write(T::CLASS) };
+            };
+            // SAFETY: The allocator is the one that the cell's static class shares, whose cells have the size of a T
+            //         and a word, and the alignment of the class with the same layout that T extends.
+            return unsafe {
+                self.allocate_with(
+                    allocator,
+                    size_of::<T>() + size_of::<&'static Class>(),
+                    AllocationKind::Cell,
+                    build,
+                    initialize_tail,
+                )
+            };
+        }
         // SAFETY: The allocator is the one of the cell's static class, whose cells have the size and alignment of a T.
         unsafe { self.allocate_with(allocator, size_of::<T>(), AllocationKind::Cell, build, |_| {}) }
     }
@@ -524,7 +547,7 @@ impl Heap {
             // SAFETY: The allocator is live and has not allocated yet.
             unsafe { capi::gc_allocator_set_traced_on_owner_thread_only(raw.as_ptr()) };
         }
-        // NB: The classes derived at run time that share an allocator are never movable.
+        // NB: The classes that share an allocator are never movable, even if the class they extend is.
         if class.is_movable() && !class_in_tail {
             // SAFETY: The allocator is live and has not allocated yet.
             unsafe { capi::gc_allocator_set_movable(raw.as_ptr()) };
@@ -532,20 +555,6 @@ impl Heap {
         // SAFETY: The heap and the allocator are live.
         let local_free_list = unsafe { capi::gc_heap_allocator_local_free_list(self.raw.as_ptr(), raw.as_ptr()) };
         HeapAllocator { raw, local_free_list }
-    }
-
-    /// The allocator of `class`, a class derived at run time, which the first call for the class creates.
-    pub fn runtime_class_allocator(&self, class: &'static Class) -> RuntimeClassAllocator {
-        assert!(
-            class.is_derived_at_run_time(),
-            "the cells of {} come from the allocator of its id",
-            class.name
-        );
-        RuntimeClassAllocator {
-            class,
-            allocator: self.allocator_kept_by_class_address(class),
-            class_in_tail: false,
-        }
     }
 
     /// The allocator of `class`, a class derived at run time that shares the allocator of `allocating_class`, a class it
@@ -570,8 +579,17 @@ impl Heap {
             class.name,
             allocating_class.name
         );
-        let allocator = self
-            .shared_class_allocators
+        RuntimeClassAllocator {
+            class,
+            allocator: self.shared_allocator_of(allocating_class),
+            class_in_tail: true,
+        }
+    }
+
+    /// The allocator that the classes with the layout of `allocating_class` share, which the first call for the class
+    /// creates. Its cells have a word more than those of the class, for the class of each cell.
+    fn shared_allocator_of(&self, allocating_class: &'static Class) -> HeapAllocator {
+        self.shared_class_allocators
             .borrow_mut()
             .entry(core::ptr::from_ref(allocating_class) as usize)
             .or_insert_with(|| {
@@ -586,12 +604,7 @@ impl Heap {
                     _type_info: type_info,
                 }
             })
-            .allocator;
-        RuntimeClassAllocator {
-            class,
-            allocator,
-            class_in_tail: true,
-        }
+            .allocator
     }
 
     /// The allocator of `class`, the class of an embedder's cells, which the first call for the class creates. Such
@@ -642,6 +655,11 @@ impl Heap {
             class.name
         );
         assert!(
+            !class.shares_allocator(),
+            "{} shares an allocator, whose cells all have one size",
+            class.name
+        );
+        assert!(
             class.id != ClassId::EmbedderCell,
             "the class of an embedder's cells, {}, shares its id",
             class.name
@@ -686,8 +704,12 @@ impl Heap {
             "the cells of an embedder class, {}, come from the allocator kept by its address",
             class.name
         );
-        // SAFETY: The class and its name are static, so they outlive the allocator.
-        let allocator = unsafe { self.create_allocator(&raw const class.type_info, class, false) };
+        let allocator = if class.shares_allocator() {
+            self.shared_allocator_of(class.allocating_class())
+        } else {
+            // SAFETY: The class and its name are static, so they outlive the allocator.
+            unsafe { self.create_allocator(&raw const class.type_info, class, false) }
+        };
         slot.set(Some(allocator));
         allocator
     }
@@ -737,6 +759,17 @@ impl Heap {
     pub unsafe fn enqueue_post_gc_task(&self, callback: capi::GCCallback, context: *mut c_void) {
         // SAFETY: The heap is live, and the caller keeps the context alive until the task runs.
         unsafe { capi::gc_heap_enqueue_post_gc_task(self.raw.as_ptr(), callback, context) };
+    }
+
+    /// Like enqueue_post_gc_task(), for a task that updates what still holds the old addresses of cells that the
+    /// collection moved: it runs before every other post-GC task, which may use what it updates.
+    ///
+    /// # Safety
+    ///
+    /// `context` must stay valid until the callback has run.
+    pub unsafe fn enqueue_post_move_task(&self, callback: capi::GCCallback, context: *mut c_void) {
+        // SAFETY: The heap is live, and the caller keeps the context alive until the task runs.
+        unsafe { capi::gc_heap_enqueue_post_move_task(self.raw.as_ptr(), callback, context) };
     }
 
     /// Counts memory a cell allocated outside the heap towards the next collection, which this may start.
@@ -795,8 +828,12 @@ impl Drop for Heap {
         // SAFETY: This owns the heap. The allocators outlive it, as LibGC requires.
         unsafe {
             capi::gc_heap_destroy(self.raw.as_ptr());
+            // NB: The classes that share an allocator each keep it by their id, and it is destroyed once, below.
+            let shared = self.shared_class_allocators.get_mut();
             for allocator in self.allocators.iter().filter_map(Cell::get) {
-                capi::gc_allocator_destroy(allocator.raw.as_ptr());
+                if !shared.values().any(|shared| shared.allocator.raw == allocator.raw) {
+                    capi::gc_allocator_destroy(allocator.raw.as_ptr());
+                }
             }
             for allocator in self.runtime_class_allocators.get_mut().values() {
                 capi::gc_allocator_destroy(allocator.raw.as_ptr());
@@ -813,57 +850,27 @@ impl Drop for Heap {
     }
 }
 
+// NB: The cell header the runtime reads is that of libgc_api, which checks it.
+const _: () = assert!(
+    offset_of!(CellHeader, identity_hash_state) == libgc_api::layout::CELL_IDENTITY_HASH_STATE_OFFSET
+        && offset_of!(CellHeader, state) == libgc_api::layout::CELL_STATE_OFFSET
+        && offset_of!(CellHeader, kind) == libgc_api::layout::CELL_KIND_OFFSET
+);
+
 /// Checks the layouts this crate mirrors against the LibGC it is linked with, and returns LibGC's layout.
 fn check_layout() -> GCLayout {
-    let mut layout = GCLayout::default();
-    capi::gc_get_layout(&mut layout, size_of::<GCLayout>());
+    let layout = libgc_api::layout::check_layout();
     let expect = |what: &str, actual: u64, expected: u64| {
         assert!(
             actual == expected,
             "LibGC's {what} is {actual}, the Rust runtime expects {expected}"
         );
     };
-    expect(
-        "visitor marker offset",
-        layout.visitor_marker_offset.into(),
-        super::visitor::VISITOR_MARKER_OFFSET as u64,
-    );
-    expect(
-        "cell state offset",
-        layout.cell_state_offset.into(),
-        offset_of!(CellHeader, state) as u64,
-    );
-    expect(
-        "cell kind offset",
-        layout.cell_kind_offset.into(),
-        offset_of!(CellHeader, kind) as u64,
-    );
     expect("block size", layout.block_size.into(), BLOCK_SIZE as u64);
-    expect(
-        "identity hash state offset",
-        layout.identity_hash_state_offset.into(),
-        crate::layout_forward::IDENTITY_HASH_STATE_OFFSET as u64,
-    );
-    expect(
-        "identity hash state offset in the cell header",
-        layout.identity_hash_state_offset.into(),
-        offset_of!(CellHeader, identity_hash_state) as u64,
-    );
-    expect(
-        "identity hash bits",
-        u64::from(layout.identity_hash_hashed) | (u64::from(layout.identity_hash_moved) << 8),
-        u64::from(crate::layout_forward::IDENTITY_HASH_HASHED)
-            | (u64::from(crate::layout_forward::IDENTITY_HASH_MOVED) << 8),
-    );
     expect(
         "block foreign type offset",
         layout.block_foreign_type_offset.into(),
         BLOCK_CLASS_OFFSET as u64,
-    );
-    expect(
-        "cell type info size",
-        layout.cell_type_info_size.into(),
-        size_of::<CellTypeInfo>() as u64,
     );
     expect(
         "heap region offset mask",
@@ -874,11 +881,6 @@ fn check_layout() -> GCLayout {
         "primitive storage cage offset mask",
         layout.primitive_storage_cage_offset_mask,
         PRIMITIVE_STORAGE_CAGE_OFFSET_MASK,
-    );
-    expect(
-        "weak impl pointer offset",
-        layout.weak_impl_pointer_offset.into(),
-        WEAK_IMPL_POINTER_OFFSET as u64,
     );
     layout
 }

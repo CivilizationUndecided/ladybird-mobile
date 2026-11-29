@@ -76,7 +76,7 @@ use crate::runtime::string_prototype::StringPrototype;
 
 // JIT code compresses and decodes the compressed cell pointers of cells like the runtime does.
 const _: () =
-    assert!(libjs_jit::snapshot::COMPRESSED_POINTER_SHIFT as u32 == crate::layout::member::COMPRESSED_POINTER_SHIFT);
+    assert!(libjs_jit::snapshot::COMPRESSED_POINTER_SHIFT as u32 == libgc_api::member::COMPRESSED_POINTER_SHIFT);
 
 /// The addresses of the runtime functions JIT code calls, which every compile job's runtime info has.
 pub struct RuntimeFunctionAddresses {
@@ -566,10 +566,10 @@ pub fn runtime_info(
         rope_allocation: allocation.rope,
         function_allocation: allocation.function,
         create_lexical_environment: jit_function_address!(super::allocation::libjs_jit_create_lexical_environment),
-        realm: CellId(realm.as_ptr() as u64),
-        array_prototype: CellId(realm.array_prototype().as_ptr() as u64),
-        object_prototype: CellId(realm.object_prototype().as_ptr() as u64),
-        array_constructor: CellId(realm.intrinsics().array_constructor(vm).as_ptr() as u64),
+        realm: CellId::from_address(realm.as_ptr() as u64),
+        array_prototype: CellId::from_address(realm.array_prototype().as_ptr() as u64),
+        object_prototype: CellId::from_address(realm.object_prototype().as_ptr() as u64),
+        array_constructor: CellId::from_address(realm.intrinsics().array_constructor(vm).as_ptr() as u64),
         no_yield_continuation: ExecutionContext::NO_YIELD_CONTINUATION,
         heap_region_base: vm.head.heap_region_base.get() as u64,
         heap_region_offset_mask: HEAP_REGION_OFFSET_MASK,

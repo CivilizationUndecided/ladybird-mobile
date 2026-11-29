@@ -15,7 +15,6 @@ namespace Web::HTML {
 
 class WEB_API HTMLDataListElement final : public HTMLElement {
     WEB_WRAPPABLE(HTMLDataListElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLDataListElement);
 
 public:
     virtual ~HTMLDataListElement() override;
@@ -27,10 +26,8 @@ public:
     void notify_inputs_using_this_as_suggestions_source();
 
 private:
-    HTMLDataListElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLDataListElement(DOM::RustMadePrefix);
     virtual void visit_edges(Cell::Visitor&) override;
-
-    virtual bool is_html_data_list_element() const override { return true; }
 
     virtual void inserted() override;
     virtual void children_changed(ChildrenChangedMetadata const&) override;
@@ -41,12 +38,5 @@ private:
     GC::Ptr<DOM::HTMLCollection> m_options;
     bool m_input_notification_queued { false };
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLDataListElement>() const { return is_html_data_list_element(); }
 
 }

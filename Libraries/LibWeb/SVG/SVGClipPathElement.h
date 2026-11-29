@@ -14,7 +14,6 @@ namespace Web::SVG {
 
 class SVGClipPathElement final : public SVGGraphicsElement {
     WEB_WRAPPABLE(SVGClipPathElement, SVGGraphicsElement);
-    GC_DECLARE_ALLOCATOR(SVGClipPathElement);
 
 public:
     virtual ~SVGClipPathElement();
@@ -39,18 +38,9 @@ public:
     GC::Ref<SVGAnimatedEnumeration> clip_path_units_for_bindings();
 
 private:
-    SVGClipPathElement(DOM::Document&, DOM::QualifiedName);
-
-    virtual bool is_svg_clip_path_element() const final { return true; }
+    explicit SVGClipPathElement(DOM::RustMadePrefix);
 
     Optional<ClipPathUnits> m_clip_path_units = {};
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<SVG::SVGClipPathElement>() const { return is_svg_clip_path_element(); }
 
 }

@@ -20,6 +20,8 @@ mod encoding_detection;
 pub(crate) mod fork;
 pub(crate) mod fork_vec;
 #[cfg(test)]
+mod gc_test_stubs;
+#[cfg(test)]
 mod gfx_test_stubs;
 pub(crate) mod heap_size;
 #[cfg(test)]
@@ -28,6 +30,7 @@ pub(crate) use libcompositing_rust::fast_hash;
 
 pub(crate) mod animations;
 pub(crate) mod css;
+pub mod dom;
 pub(crate) mod layout;
 pub(crate) mod paint_stage;
 pub(crate) mod painting;
@@ -55,6 +58,7 @@ pub fn css_property_names() -> impl Iterator<Item = &'static str> {
 }
 pub use css::serialize::TextSink;
 pub use css::typed_om;
+pub use painting::svg_filter::build_canvas_filter;
 pub use svg::gfx_path_from_path_data;
 
 /// The red, green, blue and alpha of a CSS <color> in ASCII that needs nothing to be resolved against, or None for any

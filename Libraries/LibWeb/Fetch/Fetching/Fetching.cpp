@@ -11,88 +11,52 @@
 
 #include <AK/Base64.h>
 #include <AK/Debug.h>
+#include <AK/NeverDestroyed.h>
 #include <AK/QuickSort.h>
-#include <AK/ScopeGuard.h>
 #include <AK/kmalloc.h>
-#include <LibGC/Heap.h>
 #include <LibHTTP/Cache/MemoryCache.h>
 #include <LibHTTP/Cache/Utilities.h>
 #include <LibHTTP/Method.h>
-#include <LibJS/Runtime/Completion.h>
-#include <LibMedia/ContainerID.h>
-#include <LibMedia/DemuxerRegistry.h>
 #include <LibRequests/Request.h>
 #include <LibRequests/RequestTimingInfo.h>
 #include <LibTextCodec/Encoder.h>
-#include <LibWeb/Bindings/PrincipalHostDefined.h>
-#include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
-#include <LibWeb/DOM/Document.h>
-#include <LibWeb/DOMURL/DOMURL.h>
-#include <LibWeb/Fetch/BodyInit.h>
+#include <LibWeb/ContentSecurityPolicy/FetchIntegration.h>
+#include <LibWeb/ContentSecurityPolicy/RequestViolation.h>
 #include <LibWeb/Fetch/Engine/FetchBodyDeliveryGate.h>
 #include <LibWeb/Fetch/Engine/FetchByteChannel.h>
 #include <LibWeb/Fetch/Engine/FetchExecutor.h>
 #include <LibWeb/Fetch/Engine/NetworkTransportHandle.h>
 #include <LibWeb/Fetch/Engine/WholeBodyRead.h>
 #include <LibWeb/Fetch/Engine/WholeBodyTransport.h>
-#include <LibWeb/Fetch/Fetching/BodyStreamPullSource.h>
 #include <LibWeb/Fetch/Fetching/Checks.h>
-#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
-#include <LibWeb/Fetch/Fetching/FetchEventSink.h>
-#include <LibWeb/Fetch/Fetching/Fetching.h>
+#include <LibWeb/Fetch/Fetching/EngineFetching.h>
 #include <LibWeb/Fetch/Fetching/NetworkBodyPump.h>
+#include <LibWeb/Fetch/Fetching/NetworkObserverHooks.h>
 #include <LibWeb/Fetch/Fetching/PendingResponse.h>
-#include <LibWeb/Fetch/Fetching/PreloadWaitHandle.h>
 #include <LibWeb/Fetch/Fetching/RefCountedFlag.h>
-#include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
-#include <LibWeb/Fetch/Infrastructure/FetchController.h>
 #include <LibWeb/Fetch/Infrastructure/FetchParams.h>
-#include <LibWeb/Fetch/Infrastructure/FetchRecord.h>
 #include <LibWeb/Fetch/Infrastructure/FetchTimingInfo.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/CORS.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Requests.h>
-#include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibWeb/Fetch/Infrastructure/MimeTypeBlocking.h>
 #include <LibWeb/Fetch/Infrastructure/NetworkPartitionKey.h>
 #include <LibWeb/Fetch/Infrastructure/NoSniffBlocking.h>
 #include <LibWeb/Fetch/Infrastructure/PortBlocking.h>
 #include <LibWeb/Fetch/Infrastructure/PreflightCache.h>
-#include <LibWeb/Fetch/Infrastructure/Task.h>
-#include <LibWeb/FileAPI/Blob.h>
-#include <LibWeb/FileAPI/BlobURLStore.h>
-#include <LibWeb/HTML/EventLoop/EventLoop.h>
-#include <LibWeb/HTML/LocalNavigable.h>
-#include <LibWeb/HTML/PreloadEntry.h>
-#include <LibWeb/HTML/Scripting/Agent.h>
-#include <LibWeb/HTML/Scripting/CompiledScriptCache.h>
-#include <LibWeb/HTML/Scripting/Environments.h>
-#include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
-#include <LibWeb/HTML/SupportedImageTypes.h>
-#include <LibWeb/HTML/Window.h>
-#include <LibWeb/HTML/WorkerGlobalScope.h>
-#include <LibWeb/HighResolutionTime/TimeOrigin.h>
-#include <LibWeb/Infra/SerializedURL.h>
-#include <LibWeb/Loader/LoadRequest.h>
+#include <LibWeb/HTML/PolicyContainers.h>
+#include <LibWeb/HighResolutionTime/Clocks.h>
 #include <LibWeb/Loader/LoaderConfig.h>
-#include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/MixedContent/AbstractOperations.h>
-#include <LibWeb/Page/Page.h>
-#include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/ReferrerPolicy/AbstractOperations.h>
-#include <LibWeb/ResourceTiming/PerformanceResourceTiming.h>
 #include <LibWeb/SRI/IntegrityPolicy.h>
 #include <LibWeb/SRI/SRI.h>
-#include <LibWeb/Streams/ReadableStream.h>
-#include <LibWeb/Streams/ReadableStreamDefaultReader.h>
-#include <LibWeb/Streams/TransformStream.h>
 #include <LibWeb/UpgradeInsecureRequests/AbstractOperations.h>
-#include <LibWeb/WebDriver/BiDi/Network.h>
-#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWebCommon/Fetch/Infrastructure/DataURL.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
 #include <LibWebCommon/Fetch/Infrastructure/URL.h>
+#include <LibWebCommon/FileAPI/BlobURLStore.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 
@@ -113,78 +77,6 @@ static bool g_disk_cache_enabled_for_navigations_for_testing = false;
             "Do not return a reference from a fallible expression");                                 \
         _temporary_result.release_value();                                                           \
     })
-
-// AD-HOC: Reads one chunk of a response body's readable byte stream and forwards it into another readable byte stream,
-//         running processResponseEndOfBody once the stream has no more chunks. See fetch_response_handover().
-class ResponseBodyForwardingReadRequest final : public Streams::ReadRequest {
-    GC_CELL(ResponseBodyForwardingReadRequest, Streams::ReadRequest);
-    GC_DECLARE_ALLOCATOR(ResponseBodyForwardingReadRequest);
-
-public:
-    ResponseBodyForwardingReadRequest(GC::Ref<Streams::ReadableStream> destination, GC::Ref<WebIDL::Promise> pull_promise, GC::Ref<GC::Function<void()>> process_response_end_of_body)
-        : m_destination(destination)
-        , m_pull_promise(pull_promise)
-        , m_process_response_end_of_body(process_response_end_of_body)
-    {
-    }
-
-    virtual void on_chunk(JS::Value chunk) override
-    {
-        if (m_destination->enqueue(chunk).is_error())
-            m_destination->error(JS::TypeError::create(WebIDL::promise_realm(*m_pull_promise), "Response body chunk could not be enqueued"sv));
-        WebIDL::resolve_promise(*m_pull_promise);
-    }
-
-    virtual void on_close() override
-    {
-        // NB: Canceling the destination cancels the source, which closes this read request. As with a TransformStream
-        //     whose readable side is canceled, processResponseEndOfBody does not run then.
-        if (m_destination->is_readable()) {
-            // NB: Like the flush algorithm of a TransformStream, run processResponseEndOfBody before the stream closes,
-            //     so that it runs before anything that waits for the stream to close.
-            m_process_response_end_of_body->function()();
-            m_destination->close();
-        }
-        WebIDL::resolve_promise(*m_pull_promise);
-    }
-
-    virtual void on_error(JS::Value error) override
-    {
-        m_destination->error(error);
-        WebIDL::resolve_promise(*m_pull_promise);
-    }
-
-private:
-    virtual void visit_edges(Visitor& visitor) override
-    {
-        Base::visit_edges(visitor);
-        visitor.visit(m_destination);
-        visitor.visit(m_pull_promise);
-        visitor.visit(m_process_response_end_of_body);
-    }
-
-    GC::Ref<Streams::ReadableStream> m_destination;
-    GC::Ref<WebIDL::Promise> m_pull_promise;
-    GC::Ref<GC::Function<void()>> m_process_response_end_of_body;
-};
-
-GC_DEFINE_ALLOCATOR(ResponseBodyForwardingReadRequest);
-
-// The view of the body of response, which takes the channel the body's bytes arrive through.
-static GC::Ptr<Infrastructure::Body> create_body_view(JS::Realm& realm, Infrastructure::Response& response)
-{
-    auto body = response.body();
-    if (!body.has_value())
-        return {};
-
-    if (auto const* bytes = body->bytes().get_pointer<Core::ImmutableBytes>())
-        return Infrastructure::Body::create_over_bytes(realm, *bytes);
-
-    auto channel = body->bytes().get<NonnullRefPtr<Engine::FetchByteChannel>>();
-    auto length = body->length();
-    response.set_body(Infrastructure::ResponseBody { Infrastructure::ResponseBody::ReadThroughStream {}, length });
-    return create_body_from_channel(realm, nullptr, move(channel));
-}
 
 class HTTPCache {
 public:
@@ -323,318 +215,53 @@ static void store_response_in_cache(HTTP::MemoryCache& http_cache, Infrastructur
     http_cache.create_entry(request.current_url(), request.method(), request.header_list(), request.request_time(), response.status(), response.status_message(), response.header_list());
 }
 
-// https://fetch.spec.whatwg.org/#concept-fetch
-// NB: The WebSocket opening handshake does not go through fetch yet, so it runs this step on its own.
-void append_accept_language_header_if_missing(Infrastructure::Request& request, LoaderConfig const& loader_config)
+static ContentSecurityPolicy::ViolationReporter engine_violation_reporter(Engine::FetchEngineRecord& engine_record, NonnullRefPtr<Infrastructure::Request> request)
 {
-    if (!request.header_list()->contains("Accept-Language"sv)) {
-        StringBuilder accept_language;
-        accept_language.join(","sv, loader_config.preferred_languages);
-
-        auto header = HTTP::Header::isomorphic_encode("Accept-Language"sv, accept_language.string_view());
-        request.header_list()->append(move(header));
-    }
+    return [&engine_record, request](NonnullRefPtr<ContentSecurityPolicy::Policy const> policy) {
+        engine_record.report_violation(ContentSecurityPolicy::violation_of_request(request, move(policy)));
+    };
 }
 
-// https://fetch.spec.whatwg.org/#concept-fetch
-GC::Ref<Infrastructure::FetchController> fetch(JS::Realm& realm, Infrastructure::Request& request, Infrastructure::FetchAlgorithms const& algorithms, UseParallelQueue use_parallel_queue, CreateResponseBodyTransferLease create_response_body_transfer_lease)
+// https://w3c.github.io/FileAPI/#slice-blob
+// NB: The bytes the slice of a blob with these bytes would refer to, given start and end.
+static ReadonlyBytes slice_blob_bytes(ReadonlyBytes bytes, i64 start, i64 end)
 {
-    dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'fetch' with: request @ {}", &request);
+    // NB: Start and end are never null here, and only the slice's bytes are used, so steps 2.a, 3.a, 4, 6.b and 6.c do
+    //     not apply.
 
-    // 1. Assert: request’s mode is "navigate" or processEarlyHintsResponse is null.
-    VERIFY(request.mode() == Infrastructure::Request::Mode::Navigate || !algorithms.process_early_hints_response());
+    // 1. Let originalSize be blob’s size.
+    auto original_size = static_cast<i64>(bytes.size());
 
-    // 2. Let taskDestination be null.
-    Infrastructure::TaskDestination task_destination;
+    // 2. The start parameter, if non-null, is a value for the start point of a slice blob call, and must be treated
+    //    as a byte-order position, with the zeroth position representing the first byte. User agents must normalize
+    //    start according to the following:
+    //    b. If start is negative, let relativeStart be max((originalSize + start), 0).
+    //    c. Otherwise, let relativeStart be min(start, originalSize).
+    auto relative_start = start < 0 ? max(original_size + start, 0) : min(start, original_size);
 
-    // 3. Let crossOriginIsolatedCapability be false.
-    auto cross_origin_isolated_capability = HTML::CanUseCrossOriginIsolatedAPIs::No;
+    // 3. The end parameter, if non-null. is a value for the end point of a slice blob call. User agents must
+    //    normalize end according to the following:
+    //    b. If end is negative, let relativeEnd be max((originalSize + end), 0).
+    //    c. Otherwise, let relativeEnd be min(end, originalSize).
+    auto relative_end = end < 0 ? max(original_size + end, 0) : min(end, original_size);
 
-    auto client = resolve_fetch_client(request);
+    // 5. Let span be max((relativeEnd - relativeStart), 0).
+    auto span = max(relative_end - relative_start, 0);
 
-    // 4. Populate request from client given request.
-    populate_request_from_client(request, client);
-
-    // 5. If request’s client is non-null, then:
-    if (client.has_value()) {
-        // 1. Set taskDestination to request’s client’s global object.
-        // AD-HOC: A client another process hosts has its global object there, so the fetch's tasks run in the realm
-        //         that started it.
-        task_destination = client->visit(
-            [](GC::Ref<HTML::EnvironmentSettingsObject> const& settings_object) { return GC::Ref { settings_object->global_object() }; },
-            [&](NonnullRefPtr<HTML::RemoteEnvironmentSettings const> const&) { return GC::Ref { realm.global_object() }; });
-
-        // 2. Set crossOriginIsolatedCapability to request’s client’s cross-origin isolated capability.
-        cross_origin_isolated_capability = request.client_snapshot()->cross_origin_isolated_capability;
-    }
-
-    // 6. If useParallelQueue is true, then set taskDestination to the result of starting a new parallel queue.
-    if (use_parallel_queue == UseParallelQueue::Yes)
-        task_destination = HTML::ParallelQueue::create();
-
-    // 7. Let timingInfo be a new fetch timing info whose start time and post-redirect start time are the coarsened
-    //    shared current time given crossOriginIsolatedCapability, and render-blocking is set to request’s
-    //    render-blocking.
-    auto timing_info = Infrastructure::FetchTimingInfo::create();
-    auto now = HighResolutionTime::coarsened_shared_current_time(cross_origin_isolated_capability);
-    timing_info->set_start_time(now);
-    timing_info->set_post_redirect_start_time(now);
-    timing_info->set_render_blocking(request.render_blocking());
-
-    // 8. Let fetchParams be a new fetch params whose request is request, timing info is timingInfo, process request
-    //    body chunk length is processRequestBodyChunkLength, process request end-of-body is processRequestEndOfBody,
-    //    process early hints response is processEarlyHintsResponse, process response is processResponse, process
-    //    response consume body is processResponseConsumeBody, process response end-of-body is processResponseEndOfBody,
-    //    task destination is taskDestination, and cross-origin isolated capability is crossOriginIsolatedCapability.
-    auto& agent = HTML::relevant_agent(realm.global_object());
-    VERIFY(agent.fetch_executor);
-    auto controller = Infrastructure::FetchController::create(agent.fetch_controller_registry);
-    auto fetch_params = Infrastructure::FetchParams::create(controller, request, algorithms, timing_info, current_loader_config());
-    controller->set_realm(realm);
-    controller->set_task_destination(task_destination);
-    controller->set_keepalive(request.keepalive());
-    // AD-HOC: A fetch's network requests are loaded and reported for the page of the realm that starts it.
-    controller->set_page(Bindings::principal_host_defined_page(realm));
-    fetch_params->set_cross_origin_isolated_capability(cross_origin_isolated_capability);
-    fetch_params->set_has_response_body_transfer_lease(create_response_body_transfer_lease == CreateResponseBodyTransferLease::Yes);
-
-    // 9. If request’s body is a byte sequence, then set request’s body to request’s body as a body.
-    if (auto* buffer = request.body().get_pointer<ByteBuffer>())
-        request.set_body(Infrastructure::FetchBody::from_bytes(Core::ImmutableBytes::adopt(move(*buffer))));
-
-    // AD-HOC: The blob URL entry of request’s URL is resolved here, when the fetch starts, so that scheme fetch needs no
-    //         page. It is the entry of request’s current URL there, since no redirect leads to a blob URL.
-    if (request.url().scheme() == "blob"sv) {
-        auto& page = Bindings::principal_host_defined_page(realm);
-        auto blob_url_entry = FileAPI::blob_url_entry_in_the_user_agent_store(page, request.url());
-        fetch_params->set_blob_url_entry(move(blob_url_entry));
-    }
-
-    auto local_client = HTML::settings_object_of_fetch_client(client);
-    auto* client_window = local_client ? HTML::window_from_global_object(local_client->global_object()) : nullptr;
-
-    // 10. If all of the following conditions are true:
-    if (
-        // - request’s URL’s scheme is an HTTP(S) scheme
-        Infrastructure::is_http_or_https_scheme(request.url().scheme())
-        // - request’s mode is "same-origin", "cors", or "no-cors"
-        && (request.mode() == Infrastructure::Request::Mode::SameOrigin || request.mode() == Infrastructure::Request::Mode::CORS || request.mode() == Infrastructure::Request::Mode::NoCORS)
-        // - request’s client is not null, and request’s client’s global object is a Window object
-        // AD-HOC: A request whose Window client another process hosts consumes no preloaded resource: the client's
-        //         document, which holds its preloads, is in that process.
-        && client_window
-        // - request’s method is `GET`
-        && request.method().equals_ignoring_ascii_case("GET"sv)
-        // - request’s unsafe-request flag is not set or request’s header list is empty
-        && (!request.unsafe_request() || request.header_list()->is_empty())) {
-        // 1. Assert: request’s origin is same origin with request’s client’s origin.
-        VERIFY(request.origin().has<URL::Origin>() && request.origin().get<URL::Origin>().is_same_origin(request.client_snapshot()->origin));
-
-        // 2. Let onPreloadedResponseAvailable be an algorithm that runs the following step given a response
-        //    response: set fetchParams’s preloaded response candidate to response.
-        auto preload_wait_handle = PreloadWaitHandle::create();
-        controller->set_preload_wait_handle(preload_wait_handle);
-        auto on_preloaded_response_available = GC::create_function(GC::Heap::the(), GC::captures(fetch_params, controller, preload_wait_handle), [](auto& fetch_params, auto& controller, auto& preload_wait_handle, NonnullRefPtr<Infrastructure::Response> response) {
-            preload_wait_handle->disarm();
-            fetch_params->set_preloaded_response_candidate(response);
-
-            // NB: main fetch may already be parked on this preload result.
-            // Resolve that waiter here instead of spinning the event loop.
-            if (auto pending_preloaded_response = controller->pending_preloaded_response()) {
-                controller->set_pending_preloaded_response(nullptr);
-                fetch_params->engine_record()->main_fetch_stops_waiting_for_preload();
-                if (auto* registry = controller->registry().ptr())
-                    registry->root_fetch(*controller->started_fetch_id(), controller);
-                pending_preloaded_response->resolve(response);
-            }
-        });
-
-        // 3. Let foundPreloadedResource be the result of invoking consume a preloaded resource for request’s
-        //    window, given request’s URL, request’s destination, request’s mode, request’s credentials mode,
-        //    request’s integrity metadata, and onPreloadedResponseAvailable.
-        bool preload_reports_timing = false;
-        auto found_preloaded_resource = HTML::consume_a_preloaded_resource(
-            *client_window,
-            request.url(),
-            request.destination(),
-            request.mode(),
-            request.credentials_mode(),
-            request.integrity_metadata(),
-            on_preloaded_response_available,
-            fetch_params->control_block().body_intent(),
-            preload_reports_timing);
-        controller->set_preload_reports_timing(preload_reports_timing);
-
-        // 4. If foundPreloadedResource is true and fetchParams’s preloaded response candidate is null, then set
-        //    fetchParams’s preloaded response candidate to "pending".
-        if (found_preloaded_resource && fetch_params->preloaded_response_candidate().has<Empty>())
-            fetch_params->set_preloaded_response_candidate(Infrastructure::FetchParams::PreloadedResponseCandidatePendingTag {});
-    }
-
-    // 11. If request’s header list does not contain `Accept`, then:
-    if (!request.header_list()->contains("Accept"sv)) {
-        // 1. Let value be `*/*`.
-        auto value = "*/*"sv;
-
-        // 2. If request’s initiator is "prefetch", then set value to the document `Accept` header value.
-        if (request.initiator() == Infrastructure::Request::Initiator::Prefetch) {
-            value = document_accept_header_value;
-        }
-
-        // 3. Otherwise, the user agent should set value to the first matching statement, if any, switching on request’s destination:
-        else if (request.destination().has_value()) {
-            switch (*request.destination()) {
-            // -> "document"
-            // -> "frame"
-            // -> "iframe"
-            case Infrastructure::Request::Destination::Document:
-            case Infrastructure::Request::Destination::Frame:
-            case Infrastructure::Request::Destination::IFrame:
-                // the document `Accept` header value
-                value = document_accept_header_value;
-                break;
-            // -> "image"
-            case Infrastructure::Request::Destination::Image:
-                // `image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5`
-                // AD-HOC: The spec default omits AVIF, JPEG XL and WebP, so CDNs that perform format negotiation do not
-                //         send them, and potentially fall back to non alpha-preserving formats.
-                //         Spec issue: https://github.com/whatwg/fetch/issues/1740
-                value = "image/avif,image/jxl,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"sv;
-                break;
-            // -> "json"
-            case Infrastructure::Request::Destination::JSON:
-                // `application/json,*/*;q=0.5`
-                value = "application/json,*/*;q=0.5"sv;
-                break;
-            // -> "style"
-            case Infrastructure::Request::Destination::Style:
-                // `text/css,*/*;q=0.1`
-                value = "text/css,*/*;q=0.1"sv;
-                break;
-            default:
-                break;
-            }
-        }
-
-        // 4. Append (`Accept`, value) to request’s header list.
-        auto header = HTTP::Header::isomorphic_encode("Accept"sv, value);
-        request.header_list()->append(move(header));
-    }
-
-    // 12. If request’s header list does not contain `Accept-Language`, then user agents should append
-    //     (`Accept-Language, an appropriate header value) to request’s header list.
-    append_accept_language_header_if_missing(request, fetch_params->loader_config());
-
-    // 13. If request’s internal priority is null, then use request’s priority, initiator, destination, and
-    //     render-blocking in an implementation-defined manner to set request’s internal priority to an
-    //     implementation-defined object.
-    // NOTE: The user-agent-defined object could encompass stream weight and dependency for HTTP/2, and equivalent
-    //       information used to prioritize dispatch and processing of HTTP/1 fetches.
-
-    // 14. If request is a subresource request, then:
-    if (request.is_subresource_request()) {
-        // 1. Let record be a new fetch record whose request is request and controller is fetchParams’s controller.
-        auto record = Infrastructure::FetchRecord::create(request, controller);
-
-        // 2. Append record to request’s client’s fetch group’s fetch records.
-        // AD-HOC: A client another process hosts has its fetch group there.
-        if (local_client)
-            local_client->fetch_group().append(record);
-
-        // AD-HOC: A keepalive request's body length counts toward its fetch group's keepalive quota from here until
-        //         its done flag is set, its body is null or the request is destroyed, since its fetch record can be
-        //         collected before then.
-        if (request.keepalive()) {
-            auto body_length = request.body().visit(
-                [](Empty) -> u64 { return 0; },
-                [](ByteBuffer const& buffer) -> u64 { return buffer.size(); },
-                [](Infrastructure::FetchBody const& body) -> u64 { return body.length().value_or(0); });
-            request.set_keepalive_quota_reservation(request.client_snapshot()->keepalive_quota_accountant->reserve(body_length));
-        }
-    }
-
-    if (Core::StatsLog::the() && client_window && request.is_subresource_request())
-        begin_rendering_pending_operation(controller.ptr(), client_window->associated_document(), RenderingPendingReason::ResourceFetchesInFlight);
-
-    // 15. Run main fetch given fetchParams.
-    (void)main_fetch(realm, fetch_params);
-
-    // 16. Return fetchParams’s controller.
-    return controller;
-}
-
-// https://fetch.spec.whatwg.org/#populate-request-from-client
-void populate_request_from_client(Infrastructure::Request& request, Optional<HTML::FetchClient> const& client)
-{
-    auto local_client = HTML::settings_object_of_fetch_client(client);
-
-    // 1. If request’s traversable for user prompts is "client":
-    auto const* traversable_for_user_prompts = request.traversable_for_user_prompts().get_pointer<Infrastructure::Request::TraversableForUserPrompts>();
-    if (traversable_for_user_prompts && *traversable_for_user_prompts == Infrastructure::Request::TraversableForUserPrompts::Client) {
-        // 1. Set request’s traversable for user prompts to "no-traversable".
-        request.set_traversable_for_user_prompts(Infrastructure::Request::TraversableForUserPrompts::NoTraversable);
-
-        // 2. If request’s client is non-null:
-        // AD-HOC: The settings of a client another process hosts do not name its global object's navigable, so its
-        //         requests have no traversable for user prompts.
-        if (local_client) {
-            // 1. Let global be request’s client’s global object.
-            auto& global = local_client->global_object();
-
-            // 2. If global is a Window object and global’s navigable is not null, then set request’s traversable for
-            //    user prompts to global’s navigable’s traversable navigable.
-            if (auto const* window = HTML::window_from_global_object(global)) {
-                if (window->navigable())
-                    request.set_traversable_for_user_prompts(window->navigable()->traversable_navigable()->id());
-            }
-        }
-    }
-
-    // 2. If request’s origin is "client":
-    auto const* origin = request.origin().get_pointer<Infrastructure::Request::Origin>();
-    if (origin && *origin == Infrastructure::Request::Origin::Client) {
-        // 1. Assert: request’s client is non-null.
-        VERIFY(client.has_value());
-
-        // 2. Set request’s origin to request’s client’s origin.
-        request.set_origin(HTML::origin_of_fetch_client(*client));
-    }
-
-    // 3. If request’s policy container is "client":
-    auto const* policy_container = request.policy_container().get_pointer<Infrastructure::Request::PolicyContainer>();
-    if (policy_container && *policy_container == Infrastructure::Request::PolicyContainer::Client) {
-        // 1. If request’s client is non-null, then set request’s policy container to a clone of request’s client’s
-        //    policy container.
-        if (client.has_value()) {
-            request.set_policy_container(client->visit(
-                [](GC::Ref<HTML::EnvironmentSettingsObject> const& settings_object) { return settings_object->policy_container()->clone(); },
-                [](NonnullRefPtr<HTML::RemoteEnvironmentSettings const> const& settings) {
-                    return HTML::create_a_policy_container_from_serialized_policy_container(settings->settings.policy_container);
-                }));
-        }
-        // 2. Otherwise, set request’s policy container to a new policy container.
-        else {
-            request.set_policy_container(HTML::PolicyContainer::create());
-        }
-    }
-
-    // AD-HOC: Take a snapshot of the client for main fetch and the steps under it, which reach the client itself only
-    //         through its global object, to queue tasks and to report violations and timing.
-    if (client.has_value())
-        request.set_client_snapshot(client->visit([](auto const& client) { return snapshot_client_context(*client); }));
+    // 6. Return a new Blob object S with the following characteristics:
+    //    a. S refers to span consecutive bytes from blob’s associated byte sequence, beginning with the byte at
+    //       byte-order position relativeStart.
+    return bytes.slice(static_cast<size_t>(relative_start), static_cast<size_t>(span));
 }
 
 static bool is_request_from_an_svg_image(Infrastructure::Request const& request)
 {
-    auto client = HTML::settings_object_of_fetch_client(resolve_fetch_client(request));
-    auto* window = client ? HTML::window_from_global_object(client->global_object()) : nullptr;
-    return window && window->associated_document().is_decoded_svg();
+    auto const& client = request.client_snapshot();
+    return client && client->is_window_of_a_decoded_svg_image == Infrastructure::ClientContext::IsWindowOfADecodedSVGImage::Yes;
 }
 
 // https://fetch.spec.whatwg.org/#concept-main-fetch
-// NB: This is step 10 of main fetch. The WebSocket opening handshake does not go through main fetch yet, so it runs this
-//     step on its own.
-void upgrade_request_to_https_for_known_hsts_host_if_appropriate(Page& page, Infrastructure::Request& request)
+Optional<String> host_to_match_against_known_hsts_hosts(Infrastructure::Request const& request)
 {
     // 10. Set request’s current URL’s scheme to "https" if all of the following conditions are true:
     if (
@@ -645,18 +272,22 @@ void upgrade_request_to_https_for_known_hsts_host_if_appropriate(Page& page, Inf
         // - Matching request’s current URL’s host per Known HSTS Host Domain Name Matching results in either a
         //   superdomain match with an asserted includeSubDomains directive or a congruent match (with or without an
         //   asserted includeSubDomains directive) [HSTS]
-        && ResourceLoader::is_known_hsts_host(page, request.current_url().host()->get<String>())
         // FIXME: or DNS resolution for the request finds a matching HTTPS RR per section 9.5 of [SVCB].
     ) {
-        request.current_url().set_scheme("https"sv);
+        return request.current_url().host()->get<String>();
     }
+    return {};
+}
+
+void upgrade_request_to_https(Infrastructure::Request& request)
+{
+    request.current_url().set_scheme("https"sv);
 }
 
 // https://fetch.spec.whatwg.org/#concept-main-fetch
 static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams const& fetch_params)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'main fetch' get_response() function");
-    auto& realm = fetch_params.controller()->realm();
     auto request = fetch_params.request();
     auto const* origin = request->origin().get_pointer<URL::Origin>();
 
@@ -664,34 +295,39 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
     if (!fetch_params.preloaded_response_candidate().has<Empty>()) {
         // 1. Wait until fetchParams's preloaded response candidate is not "pending".
         if (fetch_params.preloaded_response_candidate().has<Infrastructure::FetchParams::PreloadedResponseCandidatePendingTag>()) {
-            // NB: The spec says to wait here. Spinning the main-thread event
-            // loop strands the queued preload callback behind nested work,
-            // so we park a PendingResponse and let that callback resolve it.
+            auto pending_preloaded_response = PendingResponse::create(fetch_params);
+            auto& engine_record = *fetch_params.engine_record();
 
-            // NB: Reuse the parked response if this branch is re-entered
-            // before the preload callback runs.
-            auto controller = fetch_params.controller();
-            if (auto pending_preloaded_response = controller->pending_preloaded_response())
-                return *pending_preloaded_response;
-
-            // NB: Nothing can end the wait without the preload entry's callback, so main fetch hands nothing over.
-            auto preload_wait_handle = controller->preload_wait_handle().strong_ref();
-            if (!preload_wait_handle) {
-                fetch_params.engine_record()->main_fetch_cannot_hand_over();
-                return PendingResponse::create(fetch_params);
+            // AD-HOC: A fetch stopped, aborted or terminated does not wait for a preloaded response, which Fetch's wait
+            //         ignores, and main fetch hands nothing over.
+            if (engine_record.is_stopped()) {
+                engine_record.main_fetch_cannot_hand_over();
+                return pending_preloaded_response;
             }
 
-            auto pending_preloaded_response = PendingResponse::create(fetch_params);
-            controller->set_pending_preloaded_response(pending_preloaded_response);
+            engine_record.wait_for_preload([fetch_params = NonnullRefPtr { fetch_params }, pending_preloaded_response](RefPtr<Infrastructure::Response> response) {
+                if (response) {
+                    auto preloaded_response = response.release_nonnull();
+                    fetch_params->set_preloaded_response_candidate(preloaded_response);
+                    pending_preloaded_response->resolve(move(preloaded_response));
+                    return;
+                }
 
-            // NB: While main fetch waits, the fetch is not rooted. The handle in the preload entry's callback ends the
-            //     fetch if the callback goes without resolving the wait.
-            auto fetch_id = controller->started_fetch_id();
-            VERIFY(fetch_id.has_value());
-            fetch_params.engine_record()->main_fetch_waits_for_preload();
-            preload_wait_handle->arm(*fetch_id, controller->started_fetch_executor());
-            if (auto* registry = controller->registry().ptr())
-                registry->release_fetch(*fetch_id);
+                // AD-HOC: A cancelled preload gives no response, and main fetch fetches as if it had found no preloaded
+                //         resource. It does so in a task of its own, so a stop that comes with the cancellation, as a
+                //         document's abort stops a preload and its consumer, starts no request.
+                fetch_params->set_preloaded_response_candidate(Empty {});
+                fetch_params->engine_record()->defer([fetch_params, pending_preloaded_response] {
+                    auto& engine_record = *fetch_params->engine_record();
+                    if (engine_record.is_stopped()) {
+                        engine_record.main_fetch_cannot_hand_over();
+                        return;
+                    }
+                    get_response(*fetch_params)->when_loaded([pending_preloaded_response](NonnullRefPtr<Infrastructure::Response> response) {
+                        pending_preloaded_response->resolve(move(response));
+                    });
+                });
+            });
             return pending_preloaded_response;
         }
 
@@ -722,7 +358,7 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
         request->set_response_tainting(Infrastructure::Request::ResponseTainting::Basic);
 
         // 2. Return the result of running scheme fetch given fetchParams.
-        return scheme_fetch(realm, fetch_params);
+        return scheme_fetch(fetch_params);
 
         // NOTE: HTML assigns any documents and workers created from URLs whose scheme is "data" a unique
         //       opaque origin. Service workers can only be created from URLs whose scheme is an HTTP(S) scheme.
@@ -744,7 +380,7 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
         request->set_response_tainting(Infrastructure::Request::ResponseTainting::Opaque);
 
         // 3. Return the result of running scheme fetch given fetchParams.
-        return scheme_fetch(realm, fetch_params);
+        return scheme_fetch(fetch_params);
     }
 
     // -> request’s current URL’s scheme is not an HTTP(S) scheme
@@ -772,7 +408,7 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
         auto returned_pending_response = PendingResponse::create(fetch_params);
 
         // 2. Let corsWithPreflightResponse be the result of running HTTP fetch given fetchParams and true.
-        auto cors_with_preflight_response = http_fetch(realm, fetch_params, MakeCORSPreflight::Yes);
+        auto cors_with_preflight_response = http_fetch(fetch_params, MakeCORSPreflight::Yes);
         cors_with_preflight_response->when_loaded([request, returned_pending_response](NonnullRefPtr<Infrastructure::Response> cors_with_preflight_response) {
             dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'main fetch' cors_with_preflight_response load callback");
             // 3. If corsWithPreflightResponse is a network error, then clear cache entries using request.
@@ -792,19 +428,17 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
     request->set_response_tainting(Infrastructure::Request::ResponseTainting::CORS);
 
     //     2. Return the result of running HTTP fetch given fetchParams.
-    return http_fetch(realm, fetch_params);
+    return http_fetch(fetch_params);
 }
 
 // https://fetch.spec.whatwg.org/#concept-main-fetch
-RefPtr<PendingResponse> main_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params, Recursive recursive)
+// NB: The agent and the engine both run these steps, which prepare main fetch's request until it would run in parallel.
+MainFetchPreparation prepare_main_fetch(Infrastructure::FetchParams const& fetch_params, ContentSecurityPolicy::ViolationReporter const& report_violation, Engine::KnownHSTSHostProvider& known_hsts_host_provider)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'main fetch' with: fetch_params @ {}", &fetch_params);
 
     // 1. Let request be fetchParams’s request.
     auto request = fetch_params.request();
-
-    if (WebDriver::BiDi::network_events_enabled())
-        WebDriver::BiDi::initialize_network_request(fetch_params);
 
     // 2. Let response be null.
     RefPtr<Infrastructure::Response> response;
@@ -820,7 +454,6 @@ RefPtr<PendingResponse> main_fetch(JS::Realm& realm, Infrastructure::FetchParams
         response = Infrastructure::Response::network_error("An SVG image may only fetch data: URLs"_string);
 
     // 4. Run report Content Security Policy violations for request.
-    auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
     ContentSecurityPolicy::report_content_security_policy_violations_for_request(request, report_violation);
 
     // 5. Upgrade request to a potentially trustworthy URL, if appropriate.
@@ -860,235 +493,238 @@ RefPtr<PendingResponse> main_fetch(JS::Realm& realm, Infrastructure::FetchParams
     }
 
     // 10. Set request’s current URL’s scheme to "https" if all of the following conditions are true:
-    upgrade_request_to_https_for_known_hsts_host_if_appropriate(Bindings::principal_host_defined_page(realm), *request);
-
-    if (recursive == Recursive::Yes) {
-        // 12. If response is null, then set response to the result of running the steps corresponding to the first
-        //     matching statement:
-        auto pending_response = !response
-            ? get_response(fetch_params)
-            : PendingResponse::create(fetch_params, *response);
-
-        // 13. If recursive is true, then return response.
-        return pending_response;
+    auto host = host_to_match_against_known_hsts_hosts(*request);
+    if (!host.has_value())
+        return { move(response), {} };
+    if (auto is_known_hsts_host = known_hsts_host_provider.known_answer(*host); is_known_hsts_host.has_value()) {
+        if (*is_known_hsts_host)
+            upgrade_request_to_https(*request);
+        return { move(response), {} };
     }
+    return { move(response), host.release_value() };
+}
 
-    // 11. If recursive is false, then run the remaining steps in parallel.
-    auto in_parallel_steps = GC::create_function<void(NonnullRefPtr<Engine::FetchEngineRecord>)>(GC::Heap::the(), GC::captures(NonnullRefPtr { fetch_params }, request, response), [](NonnullRefPtr<Infrastructure::FetchParams const>& fetch_params, NonnullRefPtr<Infrastructure::Request>& request, RefPtr<Infrastructure::Response>& response, NonnullRefPtr<Engine::FetchEngineRecord> engine_record) {
-        fetch_params->set_engine_record(move(engine_record));
+// https://fetch.spec.whatwg.org/#concept-main-fetch
+// Main fetch given recursive true continues at step 12.
+static NonnullRefPtr<PendingResponse> continue_recursive_main_fetch(Infrastructure::FetchParams const& fetch_params, RefPtr<Infrastructure::Response> response)
+{
+    // 12. If response is null, then set response to the result of running the steps corresponding to the first
+    //     matching statement:
+    auto pending_response = !response
+        ? get_response(fetch_params)
+        : PendingResponse::create(fetch_params, *response);
 
-        // 12. If response is null, then set response to the result of running the steps corresponding to the first
-        //     matching statement:
-        auto pending_response = PendingResponse::create(*fetch_params, Infrastructure::Response::create());
-        if (!response) {
-            pending_response = get_response(*fetch_params);
-        }
-        pending_response->when_loaded([fetch_params, request, response, response_was_null = !response](NonnullRefPtr<Infrastructure::Response> resolved_response) mutable {
-            dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'main fetch' pending_response load callback");
-            auto& realm = fetch_params->controller()->realm();
+    // 13. If recursive is true, then return response.
+    return pending_response;
+}
 
-            // AD-HOC: From here on, response processing captures fetchParams's task destination as it schedules work
-            //         (fetch response handover's tasks, body pipe and body read). Record that the response has arrived
-            //         (a network response was recorded as its headers came in), so consume_a_preloaded_resource()
-            //         re-targets an in-flight preload's fetch only until then.
-            fetch_params->control_block().set_response_arrived();
+// https://fetch.spec.whatwg.org/#concept-main-fetch
+// NB: This is main fetch given recursive true, which the engine runs for a redirect it follows.
+NonnullRefPtr<PendingResponse> recursive_main_fetch(Infrastructure::FetchParams const& fetch_params, ContentSecurityPolicy::ViolationReporter const& report_violation, Engine::KnownHSTSHostProvider& known_hsts_host_provider)
+{
+    auto steps = prepare_main_fetch(fetch_params, report_violation, known_hsts_host_provider);
+    if (!steps.host_to_look_up.has_value())
+        return continue_recursive_main_fetch(fetch_params, move(steps.response));
 
-            if (response_was_null)
-                response = resolved_response;
-            // 14. If response is not a network error and response is not a filtered response, then:
-            if (!response->is_network_error() && !is<Infrastructure::FilteredResponse>(*response)) {
-                // 1. If request’s response tainting is "cors", then:
-                if (request->response_tainting() == Infrastructure::Request::ResponseTainting::CORS) {
-                    // 1. Let headerNames be the result of extracting header list values given
-                    //    `Access-Control-Expose-Headers` and response’s header list.
-                    auto header_names_or_failure = response->header_list()->extract_header_list_values("Access-Control-Expose-Headers"sv);
+    NonnullRefPtr engine_record = *fetch_params.engine_record();
+    auto returned_pending_response = PendingResponse::create(fetch_params);
+    known_hsts_host_provider.look_up(fetch_params, *steps.host_to_look_up, [fetch_params = NonnullRefPtr { fetch_params }, engine_record, response = move(steps.response), returned_pending_response](bool is_known_hsts_host) mutable {
+        engine_record->defer([fetch_params = move(fetch_params), engine_record, response = move(response), returned_pending_response, is_known_hsts_host]() mutable {
+            if (engine_record->is_stopped()) {
+                returned_pending_response->resolve(Infrastructure::Response::network_error("Fetch was stopped while it looked up a Known HSTS Host"_string));
+                return;
+            }
+            if (is_known_hsts_host)
+                upgrade_request_to_https(fetch_params->request());
+            auto pending_response = continue_recursive_main_fetch(*fetch_params, move(response));
+            pending_response->when_loaded([returned_pending_response](NonnullRefPtr<Infrastructure::Response> response) {
+                returned_pending_response->resolve(response);
+            });
+        });
+    });
+    return returned_pending_response;
+}
 
-                    if (auto* header_names = header_names_or_failure.get_pointer<Vector<ByteString>>()) {
-                        // 2. If request’s credentials mode is not "include" and headerNames contains `*`, then set
-                        //    response’s CORS-exposed header-name list to all unique header names in response’s header
-                        //    list.
-                        if (request->credentials_mode() != Infrastructure::Request::CredentialsMode::Include && header_names->contains_slow("*"sv)) {
-                            auto unique_header_names = response->header_list()->unique_names();
-                            response->set_cors_exposed_header_name_list(move(unique_header_names));
-                        }
-                        // 3. Otherwise, if headerNames is not null or failure, then set response’s CORS-exposed
-                        //    header-name list to headerNames.
-                        else if (!header_names->is_empty()) {
-                            response->set_cors_exposed_header_name_list(move(*header_names));
-                        }
+// https://fetch.spec.whatwg.org/#concept-main-fetch
+void run_main_fetch_parallel_steps(Engine::MainFetchInput input, NonnullRefPtr<Engine::FetchEngineRecord> engine_record)
+{
+    auto fetch_params = move(input.fetch_params);
+    auto request = fetch_params->request();
+    auto response = move(input.response);
+    fetch_params->set_engine_record(move(engine_record));
+    if (fetch_params->preloaded_response_candidate().has<Infrastructure::FetchParams::PreloadedResponseCandidatePendingTag>())
+        fetch_params->engine_record()->expect_preload_resolution();
+
+    // 12. If response is null, then set response to the result of running the steps corresponding to the first
+    //     matching statement:
+    auto pending_response = PendingResponse::create(*fetch_params, Infrastructure::Response::create());
+    if (!response) {
+        pending_response = get_response(*fetch_params);
+    }
+    pending_response->when_loaded([fetch_params, request, response, response_was_null = !response](NonnullRefPtr<Infrastructure::Response> resolved_response) mutable {
+        dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'main fetch' pending_response load callback");
+
+        // AD-HOC: From here on, response processing captures fetchParams's task destination as it schedules work
+        //         (fetch response handover's tasks, body pipe and body read). Record that the response has arrived
+        //         (a network response was recorded as its headers came in), so consume_a_preloaded_resource()
+        //         re-targets an in-flight preload's fetch only until then.
+        fetch_params->control_block().set_response_arrived();
+
+        if (response_was_null)
+            response = resolved_response;
+        // 14. If response is not a network error and response is not a filtered response, then:
+        if (!response->is_network_error() && !is<Infrastructure::FilteredResponse>(*response)) {
+            // 1. If request’s response tainting is "cors", then:
+            if (request->response_tainting() == Infrastructure::Request::ResponseTainting::CORS) {
+                // 1. Let headerNames be the result of extracting header list values given
+                //    `Access-Control-Expose-Headers` and response’s header list.
+                auto header_names_or_failure = response->header_list()->extract_header_list_values("Access-Control-Expose-Headers"sv);
+
+                if (auto* header_names = header_names_or_failure.get_pointer<Vector<ByteString>>()) {
+                    // 2. If request’s credentials mode is not "include" and headerNames contains `*`, then set
+                    //    response’s CORS-exposed header-name list to all unique header names in response’s header
+                    //    list.
+                    if (request->credentials_mode() != Infrastructure::Request::CredentialsMode::Include && header_names->contains_slow("*"sv)) {
+                        auto unique_header_names = response->header_list()->unique_names();
+                        response->set_cors_exposed_header_name_list(move(unique_header_names));
+                    }
+                    // 3. Otherwise, if headerNames is not null or failure, then set response’s CORS-exposed
+                    //    header-name list to headerNames.
+                    else if (!header_names->is_empty()) {
+                        response->set_cors_exposed_header_name_list(move(*header_names));
                     }
                 }
-
-                // 2. Set response to the following filtered response with response as its internal response, depending
-                //    on request’s response tainting:
-                response = [&]() -> NonnullRefPtr<Infrastructure::Response> {
-                    switch (request->response_tainting()) {
-                    // -> "basic"
-                    case Infrastructure::Request::ResponseTainting::Basic:
-                        // basic filtered response
-                        return Infrastructure::BasicFilteredResponse::create(*response);
-                    // -> "cors"
-                    case Infrastructure::Request::ResponseTainting::CORS:
-                        // CORS filtered response
-                        return Infrastructure::CORSFilteredResponse::create(*response);
-                    // -> "opaque"
-                    case Infrastructure::Request::ResponseTainting::Opaque:
-                        // opaque filtered response
-                        return Infrastructure::OpaqueFilteredResponse::create(*response);
-                    default:
-                        VERIFY_NOT_REACHED();
-                    }
-                }();
             }
 
-            // 15. Let internalResponse be response, if response is a network error, and response’s internal response
-            //     otherwise.
-            auto internal_response = response->is_network_error()
-                ? NonnullRefPtr { *response }
-                : static_cast<Infrastructure::FilteredResponse&>(*response).internal_response();
+            // 2. Set response to the following filtered response with response as its internal response, depending
+            //    on request’s response tainting:
+            response = [&]() -> NonnullRefPtr<Infrastructure::Response> {
+                switch (request->response_tainting()) {
+                // -> "basic"
+                case Infrastructure::Request::ResponseTainting::Basic:
+                    // basic filtered response
+                    return Infrastructure::BasicFilteredResponse::create(*response);
+                // -> "cors"
+                case Infrastructure::Request::ResponseTainting::CORS:
+                    // CORS filtered response
+                    return Infrastructure::CORSFilteredResponse::create(*response);
+                // -> "opaque"
+                case Infrastructure::Request::ResponseTainting::Opaque:
+                    // opaque filtered response
+                    return Infrastructure::OpaqueFilteredResponse::create(*response);
+                default:
+                    VERIFY_NOT_REACHED();
+                }
+            }();
+        }
 
-            // 16. If internalResponse’s URL list is empty, then set it to a clone of request’s URL list.
-            // NOTE: A response’s URL list can be empty (for example, when the response represents an about URL).
-            if (internal_response->url_list().is_empty())
-                internal_response->set_url_list(request->url_list());
+        // 15. Let internalResponse be response, if response is a network error, and response’s internal response
+        //     otherwise.
+        auto internal_response = response->is_network_error()
+            ? NonnullRefPtr { *response }
+            : static_cast<Infrastructure::FilteredResponse&>(*response).internal_response();
 
-            // 17. Set internalResponse’s redirect taint to request’s redirect-taint.
-            internal_response->set_redirect_taint(request->redirect_taint());
+        // 16. If internalResponse’s URL list is empty, then set it to a clone of request’s URL list.
+        // NOTE: A response’s URL list can be empty (for example, when the response represents an about URL).
+        if (internal_response->url_list().is_empty())
+            internal_response->set_url_list(request->url_list());
 
-            // 18. If request is a navigation request, then set internalResponse's navigation timing allow values list
-            //     to a clone of request's navigation timing allow values list.
-            if (request->is_navigation_request())
-                internal_response->set_navigation_timing_allow_values_list(request->navigation_timing_allow_values_list());
+        // 17. Set internalResponse’s redirect taint to request’s redirect-taint.
+        internal_response->set_redirect_taint(request->redirect_taint());
 
-            // 19. If request’s timing allow failed flag is unset, then set internalResponse’s timing allow passed flag.
-            if (!request->timing_allow_failed())
-                internal_response->set_timing_allow_passed(true);
+        // 18. If request is a navigation request, then set internalResponse's navigation timing allow values list
+        //     to a clone of request's navigation timing allow values list.
+        if (request->is_navigation_request())
+            internal_response->set_navigation_timing_allow_values_list(request->navigation_timing_allow_values_list());
 
-            // 20. If response is not a network error and any of the following returns blocked
-            auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(realm, request);
-            if (!response->is_network_error() && (
-                    // - should internalResponse to request be blocked as mixed content
-                    MixedContent::should_response_to_request_be_blocked_as_mixed_content(request, internal_response) == Infrastructure::RequestOrResponseBlocking::Blocked
-                    // - should internalResponse to request be blocked by Content Security Policy
-                    || ContentSecurityPolicy::should_response_to_request_be_blocked_by_content_security_policy(*internal_response, request, report_violation) == ContentSecurityPolicy::Directives::Directive::Result::Blocked
-                    // - should internalResponse to request be blocked due to its MIME type
-                    || Infrastructure::should_response_to_request_be_blocked_due_to_its_mime_type(internal_response, request) == Infrastructure::RequestOrResponseBlocking::Blocked
-                    // - should internalResponse to request be blocked due to nosniff
-                    || Infrastructure::should_response_to_request_be_blocked_due_to_nosniff(internal_response, request) == Infrastructure::RequestOrResponseBlocking::Blocked)) {
-                // then set response and internalResponse to a network error.
-                fetch_params->discard_response_body(*internal_response);
-                response = internal_response = Infrastructure::Response::network_error("Response was blocked"_string);
+        // 19. If request’s timing allow failed flag is unset, then set internalResponse’s timing allow passed flag.
+        if (!request->timing_allow_failed())
+            internal_response->set_timing_allow_passed(true);
+
+        // 20. If response is not a network error and any of the following returns blocked
+        auto report_violation = engine_violation_reporter(*fetch_params->engine_record(), request);
+        if (!response->is_network_error() && (
+                // - should internalResponse to request be blocked as mixed content
+                MixedContent::should_response_to_request_be_blocked_as_mixed_content(request, internal_response) == Infrastructure::RequestOrResponseBlocking::Blocked
+                // - should internalResponse to request be blocked by Content Security Policy
+                || ContentSecurityPolicy::should_response_to_request_be_blocked_by_content_security_policy(*internal_response, request, report_violation) == ContentSecurityPolicy::Directives::Directive::Result::Blocked
+                // - should internalResponse to request be blocked due to its MIME type
+                || Infrastructure::should_response_to_request_be_blocked_due_to_its_mime_type(internal_response, request) == Infrastructure::RequestOrResponseBlocking::Blocked
+                // - should internalResponse to request be blocked due to nosniff
+                || Infrastructure::should_response_to_request_be_blocked_due_to_nosniff(internal_response, request) == Infrastructure::RequestOrResponseBlocking::Blocked)) {
+            // then set response and internalResponse to a network error.
+            fetch_params->discard_response_body(*internal_response);
+            response = internal_response = Infrastructure::Response::network_error("Response was blocked"_string);
+        }
+
+        // 21. If response’s type is "opaque", internalResponse’s status is 206, internalResponse’s range-requested
+        //     flag is set, and request’s header list does not contain `Range`, then set response and
+        //     internalResponse to a network error.
+        // NOTE: Traditionally, APIs accept a ranged response even if a range was not requested. This prevents a
+        //       partial response from an earlier ranged request being provided to an API that did not make a range
+        //       request.
+        if (response->type() == Infrastructure::Response::Type::Opaque
+            && internal_response->status() == 206
+            && internal_response->range_requested()
+            && !request->header_list()->contains("Range"sv)) {
+            fetch_params->discard_response_body(*internal_response);
+            response = internal_response = Infrastructure::Response::network_error("Response has status 206 and 'range-requested' flag set, but request has no 'Range' header"_string);
+        }
+
+        // 22. If response is not a network error and either request’s method is `HEAD` or `CONNECT`, or
+        //     internalResponse’s status is a null body status, set internalResponse’s body to null and disregard
+        //     any enqueuing toward it (if any).
+        // NOTE: This standardizes the error handling for servers that violate HTTP.
+        if (!response->is_network_error() && (request->method().is_one_of("HEAD"sv, "CONNECT"sv) || Infrastructure::is_null_body_status(internal_response->status())))
+            internal_response->set_body({});
+
+        // 23. If request’s integrity metadata is not the empty string, then:
+        if (!request->integrity_metadata().is_empty()) {
+            // 1. Let processBodyError be this step: run fetch response handover given fetchParams and a network
+            //    error.
+            auto process_body_error = [fetch_params] {
+                fetch_response_handover(*fetch_params, Infrastructure::Response::network_error("Response body could not be processed"_string));
+            };
+
+            // 2. If response’s body is null, then run processBodyError and abort these steps.
+            if (!response->body().has_value()) {
+                process_body_error();
+                return;
             }
 
-            // 21. If response’s type is "opaque", internalResponse’s status is 206, internalResponse’s range-requested
-            //     flag is set, and request’s header list does not contain `Range`, then set response and
-            //     internalResponse to a network error.
-            // NOTE: Traditionally, APIs accept a ranged response even if a range was not requested. This prevents a
-            //       partial response from an earlier ranged request being provided to an API that did not make a range
-            //       request.
-            if (response->type() == Infrastructure::Response::Type::Opaque
-                && internal_response->status() == 206
-                && internal_response->range_requested()
-                && !request->header_list()->contains("Range"sv)) {
-                fetch_params->discard_response_body(*internal_response);
-                response = internal_response = Infrastructure::Response::network_error("Response has status 206 and 'range-requested' flag set, but request has no 'Range' header"_string);
-            }
-
-            // 22. If response is not a network error and either request’s method is `HEAD` or `CONNECT`, or
-            //     internalResponse’s status is a null body status, set internalResponse’s body to null and disregard
-            //     any enqueuing toward it (if any).
-            // NOTE: This standardizes the error handling for servers that violate HTTP.
-            if (!response->is_network_error() && (request->method().is_one_of("HEAD"sv, "CONNECT"sv) || Infrastructure::is_null_body_status(internal_response->status())))
-                internal_response->set_body({});
-
-            // 23. If request’s integrity metadata is not the empty string, then:
-            if (!request->integrity_metadata().is_empty()) {
-                // 1. Let processBodyError be this step: run fetch response handover given fetchParams and a network
-                //    error.
-                auto process_body_error = [fetch_params] {
-                    fetch_response_handover(*fetch_params, Infrastructure::Response::network_error("Response body could not be processed"_string));
-                };
-
-                // 2. If response’s body is null, then run processBodyError and abort these steps.
-                if (!response->body().has_value()) {
+            // 3. Let processBody given bytes be these steps:
+            auto process_body = [request, response, fetch_params, process_body_error](ByteBuffer bytes) {
+                // 1. If bytes do not match request’s integrity metadata, then run processBodyError and abort these steps.
+                if (!TRY_OR_IGNORE(SRI::do_bytes_match_metadata_list(bytes, request->integrity_metadata()))) {
                     process_body_error();
                     return;
                 }
 
-                // 3. Let processBody given bytes be these steps:
-                auto process_body = [request, response, fetch_params, process_body_error](ByteBuffer bytes) {
-                    // 1. If bytes do not match request’s integrity metadata, then run processBodyError and abort these steps.
-                    if (!TRY_OR_IGNORE(SRI::do_bytes_match_metadata_list(bytes, request->integrity_metadata()))) {
-                        process_body_error();
-                        return;
-                    }
+                // 2. Set response’s body to bytes as a body.
+                response->set_body(Infrastructure::ResponseBody::from_bytes(Core::ImmutableBytes::adopt(move(bytes))));
 
-                    // 2. Set response’s body to bytes as a body.
-                    response->set_body(Infrastructure::ResponseBody::from_bytes(Core::ImmutableBytes::adopt(move(bytes))));
-
-                    // 3. Run fetch response handover given fetchParams and response.
-                    fetch_response_handover(*fetch_params, *response);
-                };
-
-                // 4. Fully read response’s body given processBody and processBodyError.
-                // NB: The fetch's engine reads the body, and its executor runs processBody or processBodyError as the
-                //     parallel queue that fully reading starts would.
-                NonnullRefPtr engine_record = *fetch_params->engine_record();
-                auto continue_after_the_read = [engine_record, process_body, process_body_error](Engine::WholeBodyReadResult result) {
-                    engine_record->defer([process_body, process_body_error, result = move(result)]() mutable {
-                        result.visit(
-                            [&](ByteBuffer& bytes) { process_body(move(bytes)); },
-                            [&](Engine::WholeBodyReadFailure) { process_body_error(); });
-                    });
-                };
-                Engine::read_whole_body(*response->body(), move(continue_after_the_read));
-            }
-            // 24. Otherwise, run fetch response handover given fetchParams and response.
-            else {
+                // 3. Run fetch response handover given fetchParams and response.
                 fetch_response_handover(*fetch_params, *response);
-            }
-        });
+            };
+
+            // 4. Fully read response’s body given processBody and processBodyError.
+            // NB: The fetch's engine reads the body, and its executor runs processBody or processBodyError as the
+            //     parallel queue that fully reading starts would.
+            NonnullRefPtr engine_record = *fetch_params->engine_record();
+            auto continue_after_the_read = [engine_record, process_body, process_body_error](Engine::WholeBodyReadResult result) {
+                engine_record->defer([process_body, process_body_error, result = move(result)]() mutable {
+                    result.visit(
+                        [&](ByteBuffer& bytes) { process_body(move(bytes)); },
+                        [&](Engine::WholeBodyReadFailure) { process_body_error(); });
+                });
+            };
+            Engine::read_whole_body(*response->body(), move(continue_after_the_read));
+        }
+        // 24. Otherwise, run fetch response handover given fetchParams and response.
+        else {
+            fetch_response_handover(*fetch_params, *response);
+        }
     });
-    auto& agent = HTML::relevant_agent(realm.global_object());
-    auto controller = fetch_params.controller();
-
-    // AD-HOC: A manual redirect's next hop runs under its fetch's id once the engine is told of the follow. It does not
-    //         run for a redirect answered before, or for a fetch no longer ongoing, whose hop could only stop or fail.
-    if (auto started_fetch_id = controller->started_fetch_id(); started_fetch_id.has_value()) {
-        if (!controller->has_unanswered_redirect())
-            return nullptr;
-        auto next_hop_steps = GC::create_function<void(NonnullRefPtr<Engine::FetchEngineRecord>)>(GC::Heap::the(), GC::captures(NonnullRefPtr { fetch_params.control_block() }, in_parallel_steps), [](auto& control_block, auto& in_parallel_steps, NonnullRefPtr<Engine::FetchEngineRecord> engine_record) {
-            if (control_block->is_ongoing())
-                in_parallel_steps->function()(move(engine_record));
-            else
-                engine_record->main_fetch_cannot_hand_over();
-        });
-        agent.fetch_controller_registry.defer_main_fetch_steps(*started_fetch_id, next_hop_steps);
-        controller->resolve_redirect(Engine::Command::ResolveRedirect::Follow {});
-        return nullptr;
-    }
-
-    auto fetch_id = agent.fetch_controller_registry.defer_main_fetch_steps(in_parallel_steps);
-    agent.fetch_controller_registry.root_fetch(fetch_id, controller);
-    auto& fetch_executor = *agent.fetch_executor;
-    controller->set_started_fetch(fetch_id, fetch_executor);
-    auto event_sink = make<FetchEventSink>(*controller);
-    auto start_fetch_input = fetch_params.start_fetch_input(fetch_id, move(event_sink));
-    fetch_executor.post(Engine::Command::StartFetch { move(start_fetch_input) });
-
-    return nullptr;
-}
-
-void run_deferred_main_fetch_steps(Engine::FetchId fetch_id, NonnullRefPtr<Engine::FetchEngineRecord> engine_record)
-{
-    // An agent's fetch engine runs on the agent's thread.
-    auto steps = HTML::surrounding_agent().fetch_controller_registry.take_deferred_main_fetch_steps(fetch_id);
-    steps->function()(move(engine_record));
-}
-
-void drop_deferred_main_fetch_steps(Engine::FetchId fetch_id)
-{
-    (void)HTML::surrounding_agent().fetch_controller_registry.take_deferred_main_fetch_steps(fetch_id);
 }
 
 using RequestEnvironment = Variant<Empty, NonnullRefPtr<Infrastructure::ReservedClientContextSnapshot const>, NonnullRefPtr<Infrastructure::ClientContextSnapshot const>>;
@@ -1115,10 +751,10 @@ static StorageAPI::StorageKey obtain_a_storage_key_for_non_storage_purposes(Requ
     //    creation URL’s origin.
     auto origin = environment.visit(
         [](Empty) -> URL::Origin { VERIFY_NOT_REACHED(); },
-        [](NonnullRefPtr<Infrastructure::ReservedClientContextSnapshot const> const& environment) {
-            return environment->kind.visit(
-                [](Infrastructure::ReservedClientContext::SettingsObject const& settings_object) { return settings_object.origin; },
-                [&](Infrastructure::ReservedClientContext::Environment const&) { return environment->creation_url.origin(); });
+        [](NonnullRefPtr<Infrastructure::ReservedClientContextSnapshot const> const& reserved_client) {
+            return reserved_client->kind.visit(
+                [](Infrastructure::SettingsObjectContext const& settings_object) { return settings_object.origin; },
+                [&](Infrastructure::ReservedClientContext::Environment const&) { return reserved_client->environment.creation_url.origin(); });
         },
         [](NonnullRefPtr<Infrastructure::ClientContextSnapshot const> const& settings) { return settings->origin; });
 
@@ -1136,15 +772,15 @@ void fetch_response_handover(Infrastructure::FetchParams const& fetch_params, In
     // 1. Let timingInfo be fetchParams’s timing info.
     auto timing_info = fetch_params.timing_info();
 
-    if (WebDriver::BiDi::network_events_enabled()) {
-        if (response.is_network_error())
-            WebDriver::BiDi::network_fetch_error(fetch_params, response.network_error_message().value_or("Network error"_string));
-        else {
-            auto internal_response = response.unsafe_response();
-            WebDriver::BiDi::network_response_started(fetch_params, *internal_response);
-            if (fetch_params.request()->is_navigation_request() && !internal_response->network_transport().has_value())
-                WebDriver::BiDi::network_response_completed(fetch_params, *internal_response, *timing_info);
-        }
+    // AD-HOC: The WebDriver BiDi fetch error steps run here for a network error, and the response started steps for any
+    //         other response.
+    if (response.is_network_error()) {
+        report_fetch_error(fetch_params, response.network_error_message().value_or("Network error"_string));
+    } else {
+        auto internal_response = response.unsafe_response();
+        report_response_started(fetch_params, internal_response);
+        if (fetch_params.request()->is_navigation_request() && !internal_response->network_transport().has_value())
+            report_response_completed(fetch_params, internal_response);
     }
 
     // 2. If response is not a network error and fetchParams’s request’s client is a secure context, then set
@@ -1184,422 +820,26 @@ void fetch_response_handover(Infrastructure::FetchParams const& fetch_params, In
             [](Infrastructure::ResponseBody::ReadThroughStream) { VERIFY_NOT_REACHED(); });
     }
 
+    Optional<Engine::Event::ResponseDelivery::ManualRedirect> manual_redirect;
+    if (auto manual_redirect_response = engine_record->take_manual_redirect_response()) {
+        manual_redirect = Engine::Event::ResponseDelivery::ManualRedirect {
+            .fetch_params = fetch_params,
+            .response = manual_redirect_response.release_nonnull(),
+            .continuation_id = engine_record->open_redirect_continuation_id(),
+        };
+    }
+
     Engine::Event::ResponseDelivery delivery {
         .response = response,
         .body = move(body),
         .timing_seed = timing_info->seed(),
-        .redirect_continuation_id = engine_record->open_redirect_continuation_id(),
+        .manual_redirect = move(manual_redirect),
     };
     engine_record->main_fetch_hands_over(move(delivery));
 }
 
-// https://mimesniff.spec.whatwg.org/#minimize-a-supported-mime-type
-// NB: Which MIME types the user agent supports is left to the user agent. These are HTML, CSS, plain text, WebVTT, the
-//     image types that are decoded and the audio and video containers that are demuxed.
-static bool is_supported_by_the_user_agent(MimeSniff::MimeType const& mime_type)
-{
-    if (mime_type.is_html() || mime_type.essence().is_one_of("text/css"sv, "text/plain"sv, "text/vtt"sv))
-        return true;
-    if (mime_type.is_image())
-        return HTML::is_supported_image_type(Utf16String::from_utf8(mime_type.essence()));
-    if (mime_type.is_audio_or_video()) {
-        auto container = Media::container_mime_type_from_mime_type(mime_type.type(), mime_type.subtype());
-        return container.has_value() && Media::is_supported_file_container(*container);
-    }
-    return false;
-}
-
-// https://fetch.spec.whatwg.org/#fetch-finale
-void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> controller, Engine::Event::ResponseDelivery delivery)
-{
-    auto& realm = controller->realm();
-    auto request = controller->request();
-    auto const& response = *delivery.response;
-    controller->set_redirect_continuation_id(delivery.redirect_continuation_id);
-
-    // NB: WebDriver BiDi reports the response's completion while the fetch params the controller was created with are
-    //     still alive.
-    auto original_fetch_params = controller->original_fetch_params();
-
-    // NB: The body view takes the channel that the internal response's body arrives through.
-    auto body_view = delivery.body.visit(
-        [](Engine::NullBody) -> GC::Ptr<Infrastructure::Body> { return {}; },
-        [&](Engine::Delivered<Engine::NonNullLocalBodyHandle> const& delivered) {
-            return delivered.handle().visit(
-                [&](Core::ImmutableBytes const& bytes) -> GC::Ptr<Infrastructure::Body> { return Infrastructure::Body::create_over_bytes(realm, bytes); },
-                [&](NonnullRefPtr<Engine::FetchByteChannel> const& channel) -> GC::Ptr<Infrastructure::Body> { return create_body_from_channel(realm, controller, channel); });
-        });
-    auto response_view = Infrastructure::ResponseView::create(delivery.response, body_view);
-
-    // AD-HOC: timingInfo belongs to the fetch's engine, so the steps below use the agent's own copy of it, made of the
-    //         fields settled so far, the network phases settled last and the end time last set for the fetch. Those
-    //         settled or set later reach the latest handover's copy.
-    auto agent_timing_info = controller->control_block().hand_over_timing(delivery.timing_seed);
-
-    // https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object
-    // NOTE: The create and initialize a Document object algorithm extracts full timing info for navigation requests
-    //       whose destination can also be "embed", "frame", "iframe", or "object".
-
-    // 3. If fetchParams's request's destination is "document", then set fetchParams's controller's full timing info
-    //    to fetchParams's timing info.
-    if (request->is_navigation_request())
-        controller->control_block().set_full_timing_info(agent_timing_info);
-
-    // AD-HOC: We extract step 2 of processResponseEndOfBody into a separate lambda, given unsafeEndTime, so that the
-    //         error path and network completion can also run it. The fetch spec only runs processResponseEndOfBody on
-    //         successful body read (via the transform stream's flush algorithm). However, processResponseConsumeBody
-    //         is called for both success and failure, and specs like HTML's preload algorithm expect to be able to
-    //         call reportTiming from within processResponseConsumeBody. So we ensure report_timing_steps is set on
-    //         error too, which allows reportTiming to work without asserting, and still produces useful timing data
-    //         for failed fetches.
-    auto timing_reported = RefCountedFlag::create(false);
-    auto setup_report_timing_steps = GC::create_function(GC::Heap::the(), GC::captures(response_view->record(), request, controller, agent_timing_info, timing_reported), [](auto& response, auto& request, auto& controller, auto& timing_info, auto& timing_reported, HighResolutionTime::DOMHighResTimeStamp unsafe_end_time) {
-        // 2. Set fetchParams’s controller’s report timing steps to the following steps given a global object global:
-        NonnullRefPtr control_block = controller->control_block();
-        controller->set_report_timing_steps(GC::create_function(GC::Heap::the(), GC::captures(response, request, control_block, timing_info, unsafe_end_time, timing_reported), [](auto& response, auto& request, auto& control_block, auto& timing_info, auto& unsafe_end_time, auto& timing_reported, JS::Object& global) {
-            // NB: Network completion and consuming the response body can both request a timing report.
-            if (timing_reported->value())
-                return;
-            timing_reported->set_value(true);
-
-            // 1. If fetchParams’s request’s URL’s scheme is not an HTTP(S) scheme, then return.
-            if (!Infrastructure::is_http_or_https_scheme(request->url().scheme()))
-                return;
-
-            // 2. Set timingInfo’s end time to the relative high resolution time given unsafeEndTime and global.
-            // FIXME: Spec issue: Using relative time here is incorrect, as end time is converted to relative time by
-            //        Resource Timing, causing it to take a relative time of an already relative time, effectively make
-            //        it always a negative value approximately the value of the time origin.
-            //        https://github.com/whatwg/fetch/issues/1812
-            timing_info->set_end_time(unsafe_end_time);
-            // AD-HOC: The agent keeps this as the end time last set for the fetch, which later handovers and WebDriver
-            //         BiDi's events take.
-            control_block->set_end_time(unsafe_end_time);
-
-            // 3. Let cacheState be response’s cache state.
-            auto cache_state = response->cache_state();
-
-            // 4. Let bodyInfo be response’s body info.
-            auto body_info = response->body_info();
-
-            // 5. If response’s timing allow passed flag is not set, then set timingInfo to the result of creating an
-            //    opaque timing info for timingInfo, set bodyInfo to a new response body info, and set cacheState to
-            //    the empty string.
-            // NOTE: This covers the case of response being a network error.
-            if (!response->timing_allow_passed()) {
-                timing_info = Infrastructure::create_opaque_timing_info(timing_info);
-                body_info = Infrastructure::Response::BodyInfo {};
-                cache_state = {};
-            }
-
-            // 6. Let responseStatus be 0.
-            auto response_status = 0;
-
-            // 7. If fetchParams’s request’s mode is not "navigate" or response’s redirect taint is "same-origin":
-            if (request->mode() != Infrastructure::Request::Mode::Navigate || response->redirect_taint() == Infrastructure::RedirectTaint::SameOrigin) {
-                // 1. Set responseStatus to response’s status.
-                response_status = response->status();
-
-                // 2. Let mimeType be the result of extracting a MIME type from response’s header list.
-                auto mime_type = Infrastructure::extract_mime_type(response->header_list());
-
-                // 3. If mimeType is non-null, then set bodyInfo’s content type to the result of minimizing a supported MIME type given mimeType.
-                if (mime_type.has_value())
-                    body_info.content_type = Utf16String::from_utf8(MimeSniff::minimise_a_supported_mime_type(mime_type.value(), is_supported_by_the_user_agent(mime_type.value())));
-            }
-
-            // 8. If fetchParams’s request’s initiator type is not null, then mark resource timing given timingInfo,
-            //    request’s URL, request’s initiator type, global, cacheState, bodyInfo, and responseStatus.
-            if (request->initiator_type().has_value()) {
-                auto initiator_type = Infrastructure::initiator_type_to_string(request->initiator_type().value());
-                ResourceTiming::mark_resource_timing(timing_info, utf16_string_from_url_ascii(request->url().serialize()), initiator_type, global, cache_state, body_info, response_status);
-            }
-        }));
-    });
-
-    // NB: Share step 3 of processResponseEndOfBodyTask with the network-completion timing path.
-    auto report_timing_if_appropriate = GC::create_function(GC::Heap::the(), GC::captures(request, controller), [](NonnullRefPtr<Infrastructure::Request>& request, GC::Ref<Infrastructure::FetchController>& controller) {
-        // 3. If fetchParams’s request’s initiator type is non-null and fetchParams’s request’s client’s global
-        //    object is fetchParams’s task destination, then run fetchParams’s controller’s report timing steps
-        //    given fetchParams’s request’s client’s global object.
-        // AD-HOC: Not when this fetch consumed a preload that reports its own timing. Other engines report a single
-        //         entry for a preloaded resource and its consumer.
-        // AD-HOC: The global object of a client another process hosts is in that process, so the fetch reports its
-        //         timing to the global object of the realm that started it.
-        auto const* task_destination_global_object = controller->task_destination().get_pointer<GC::Ref<JS::Object>>();
-        if (task_destination_global_object != nullptr && request->initiator_type().has_value() && !controller->preload_reports_timing()) {
-            auto client = resolve_fetch_client(request);
-            auto client_global_is_task_destination = client.has_value()
-                && client->visit(
-                    [&](GC::Ref<HTML::EnvironmentSettingsObject> const& settings_object) { return &settings_object->global_object() == task_destination_global_object->ptr(); },
-                    [](NonnullRefPtr<HTML::RemoteEnvironmentSettings const> const&) { return true; });
-            if (client_global_is_task_destination)
-                controller->report_timing(**task_destination_global_object);
-        }
-    });
-
-    // 4. Let processResponseEndOfBody be the following steps:
-    auto process_response_end_of_body = GC::create_function(GC::Heap::the(), GC::captures(request, original_fetch_params, controller, response_view, agent_timing_info, setup_report_timing_steps, report_timing_if_appropriate), [](auto& request, auto& original_fetch_params, auto& controller, auto& response_view, auto& agent_timing_info, auto& setup_report_timing_steps, auto& report_timing_if_appropriate) {
-        // 1. Let unsafeEndTime be the unsafe shared current time.
-        auto unsafe_end_time = HighResolutionTime::unsafe_shared_current_time();
-
-        // 2. (See setup_report_timing_steps above)
-        setup_report_timing_steps->function()(unsafe_end_time);
-        if (WebDriver::BiDi::network_events_enabled() && !response_view->is_network_error() && original_fetch_params)
-            WebDriver::BiDi::network_response_completed(*original_fetch_params, *response_view->record()->unsafe_response(), *agent_timing_info);
-
-        // 3. Let processResponseEndOfBodyTask be the following steps:
-        auto process_response_end_of_body_task = GC::create_function(GC::Heap::the(), GC::captures(request, controller, response_view, report_timing_if_appropriate), [](auto& request, auto& controller, auto& response_view, auto& report_timing_if_appropriate) {
-            // 1. Set fetchParams’s request’s done flag.
-            request->set_done(true);
-            end_rendering_pending_operation(controller.ptr());
-
-            // 2. If fetchParams’s process response end-of-body is non-null, then run fetchParams’s process response
-            //    end-of-body given response.
-            auto algorithms = controller->algorithms();
-            if (algorithms->process_response_end_of_body())
-                algorithms->process_response_end_of_body()->function()(response_view);
-
-            report_timing_if_appropriate->function()();
-        });
-
-        // 4. Queue a fetch task to run processResponseEndOfBodyTask with fetchParams’s task destination.
-        Infrastructure::queue_fetch_task(controller, controller->task_destination(), move(process_response_end_of_body_task));
-    });
-
-    // 5. If fetchParams’s process response is non-null, then queue a fetch task to run fetchParams’s process response
-    //    given response, with fetchParams’s task destination.
-    if (controller->algorithms()->process_response()) {
-        Infrastructure::queue_fetch_task(controller, controller->task_destination(), GC::create_function(GC::Heap::the(), GC::captures(controller, response_view), [](auto& controller, auto& response_view) {
-            controller->algorithms()->process_response()->function()(response_view);
-        }));
-    }
-
-    // 6. Let internalResponse be response, if response is a network error; otherwise response’s internal response.
-    auto internal_response = response.is_network_error() ? delivery.response : response.unsafe_response();
-
-    // AD-HOC: Report a body's timing once the network has delivered it. Fetch reports it from the flush of the
-    //         transform the body is piped through, which backpressure on an unread body can hold back.
-    if (!delivery.body.has<Engine::NullBody>()) {
-        GC::Ptr<GC::Function<void(HighResolutionTime::DOMHighResTimeStamp)>> network_completion_steps;
-        if (request->initiator_type().has_value() || (WebDriver::BiDi::network_events_enabled() && !request->is_navigation_request())) {
-            network_completion_steps = GC::create_function(GC::Heap::the(), GC::captures(original_fetch_params, response_view, agent_timing_info, setup_report_timing_steps, report_timing_if_appropriate), [](auto& original_fetch_params, auto& response_view, auto& agent_timing_info, auto& setup_report_timing_steps, auto& report_timing_if_appropriate, HighResolutionTime::DOMHighResTimeStamp unsafe_end_time) {
-                setup_report_timing_steps->function()(unsafe_end_time);
-                report_timing_if_appropriate->function()();
-                if (WebDriver::BiDi::network_events_enabled() && original_fetch_params)
-                    WebDriver::BiDi::network_response_completed(*original_fetch_params, *response_view->record()->unsafe_response(), *agent_timing_info);
-            });
-        }
-        // NB: Only a channel still being written at the handover has a delivery id, which its EndOfBody carries.
-        auto const& handle = delivery.body.get<Engine::Delivered<Engine::NonNullLocalBodyHandle>>().handle();
-        auto const* channel = handle.get_pointer<NonnullRefPtr<Engine::FetchByteChannel>>();
-        auto delivery_id = channel ? (*channel)->delivery_id() : Optional<Engine::DeliveryId> {};
-        if (delivery_id.has_value())
-            controller->when_body_ends(*delivery_id, network_completion_steps);
-        else if (network_completion_steps)
-            network_completion_steps->function()(HighResolutionTime::unsafe_shared_current_time());
-    }
-
-    if (Core::StatsLog::the() && body_view)
-        track_rendering_pending_stream(controller.ptr(), *body_view->stream());
-
-    auto algorithms = controller->algorithms();
-
-    // NB: Nobody reads the body of a fetch stopped before its handover.
-    auto body_intent = controller->control_block().is_stopped()
-        ? Engine::BodyIntent::DrainAndDiscard
-        : controller->control_block().body_intent();
-
-    // AD-HOC: A fetch whose body intent is SyncAccumulate is a sync XHR send()
-    //         (https://xhr.spec.whatwg.org/#the-send()-method, step 12) — or a preload fetch that "consume a preloaded
-    //         resource" re-targeted for one. While that send() is blocked, the HTML event loop is
-    //         paused (https://html.spec.whatwg.org/multipage/#pause): It runs no tasks and performs no microtask
-    //         checkpoints. But the identity-TransformStream pipe in step 7 and Body::fully_read() in step 8.4 progress
-    //         only thru promise-reaction microtasks — so they'd never complete. Nor could they when send() was invoked
-    //         from within a microtask: Performing a microtask checkpoint is non-reentrant. The spec runs all of this in
-    //         parallel, off the event loop. So, for such a fetch, read the internal response's stream directly (chunk
-    //         delivery and stream close fulfill pending read requests synchronously), and once the read completes, run
-    //         processResponseEndOfBody — which the pipe's flush algorithm would otherwise have — and then processBody,
-    //         in the order the parallel queue would have run them.
-    bool read_body_in_parallel = body_intent == Engine::BodyIntent::SyncAccumulate;
-
-    // AD-HOC: That direct read runs processResponseEndOfBody and processBody itself. processResponse (step 4 above)
-    //         and processResponseEndOfBody's task (step 3) are queued either way — onto a parallel queue backed by the
-    //         event loop's task queue (ParallelQueue::enqueue) — so they'd stay frozen til send() unpauses the loop,
-    //         and run after the body they precede was consumed. No caller sets either; assert it, so that adding one
-    //         fails here instead of silently reordering the algorithms.
-    if (read_body_in_parallel) {
-        VERIFY(algorithms->process_response_consume_body());
-        VERIFY(!algorithms->process_response());
-        VERIFY(!algorithms->process_response_end_of_body());
-    }
-
-    // 7. If internalResponse’s body is null, then run processResponseEndOfBody.
-    if (!internal_response->body().has_value()) {
-        process_response_end_of_body->function()();
-    }
-    // 8. Otherwise:
-    else {
-        switch (body_intent) {
-        case Engine::BodyIntent::DeliverStreamToConsumerAgent:
-        case Engine::BodyIntent::ConsumeForCallback: {
-            HTML::TemporaryExecutionContext const execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-
-            // AD-HOC: Piping a readable byte stream through a TransformStream results in a stream without byte reading
-            //         support, which can no longer be read with a BYOB reader. Response bodies remain readable byte streams
-            //         in other engines, so forward the chunks of such a stream into a new readable byte stream instead, and
-            //         run processResponseEndOfBody once there are no more chunks, as the flush algorithm below would.
-            if (auto stream = body_view->stream(); stream->is_readable_byte_stream() && !stream->is_locked()) {
-                auto reader = MUST(stream->get_a_reader());
-                auto forwarded_stream = Streams::ReadableStream::create(realm);
-                auto end_of_body_steps = GC::create_function(GC::Heap::the(), GC::captures(process_response_end_of_body), [](auto& process_response_end_of_body) {
-                    process_response_end_of_body->function()();
-                });
-
-                auto pull_algorithm = GC::create_function(GC::Heap::the(), GC::captures(realm, reader, forwarded_stream, end_of_body_steps), [](auto& realm, auto& reader, auto& forwarded_stream, auto& end_of_body_steps) {
-                    auto promise = WebIDL::create_promise(realm);
-                    reader->read_a_chunk(*GC::Heap::the().allocate<ResponseBodyForwardingReadRequest>(forwarded_stream, promise, end_of_body_steps));
-                    return promise;
-                });
-
-                auto cancel_algorithm = GC::create_function(GC::Heap::the(), GC::captures(reader), [](auto& reader, JS::Value reason) {
-                    return reader->cancel(reason);
-                });
-
-                forwarded_stream->set_up_with_byte_reading_support(realm, pull_algorithm, cancel_algorithm);
-                body_view->set_stream(forwarded_stream);
-            } else {
-                // 1. Let transformStream be a new TransformStream.
-                auto transform_stream = Streams::TransformStream::create(realm);
-
-                // 2. Let identityTransformAlgorithm be an algorithm which, given chunk, enqueues chunk in transformStream.
-                auto identity_transform_algorithm = GC::create_function(GC::Heap::the(), GC::captures(realm, transform_stream), [](auto& realm, auto& transform_stream, JS::Value chunk) -> GC::Ref<WebIDL::Promise> {
-                    if (auto result = transform_stream->enqueue(chunk); result.is_error())
-                        return WebIDL::create_rejected_promise_from_exception(realm, result.release_error());
-
-                    return WebIDL::create_resolved_promise(realm, JS::js_undefined());
-                });
-
-                // 3. Set up transformStream with transformAlgorithm set to identityTransformAlgorithm and flushAlgorithm set
-                //    to processResponseEndOfBody.
-                auto flush_algorithm = GC::create_function(GC::Heap::the(), GC::captures(realm, process_response_end_of_body), [](auto& realm, auto& process_response_end_of_body) -> GC::Ref<WebIDL::Promise> {
-                    process_response_end_of_body->function()();
-                    return WebIDL::create_resolved_promise(realm, JS::js_undefined());
-                });
-                transform_stream->set_up(realm, identity_transform_algorithm, flush_algorithm);
-
-                // 4. Set internalResponse’s body’s stream to the result of internalResponse’s body’s stream piped through transformStream.
-                body_view->set_stream(body_view->stream()->piped_through(transform_stream));
-            }
-            break;
-        }
-        case Engine::BodyIntent::DrainAndDiscard: {
-            // AD-HOC: No algorithm reads this body, so the pipe above would never flush, and a body larger than the
-            //         transport's credit would stall its transfer. Read the body to its end and drop it, then run
-            //         processResponseEndOfBody as the flush would have.
-            VERIFY(!algorithms->process_response_consume_body());
-            auto discard_chunk = GC::create_function(GC::Heap::the(), [](ByteBuffer) { });
-            auto end_of_body = GC::create_function(GC::Heap::the(), GC::captures(process_response_end_of_body), [](auto& process_response_end_of_body) {
-                process_response_end_of_body->function()();
-            });
-            auto discard_error = GC::create_function(GC::Heap::the(), [](JS::Value) { });
-            body_view->incrementally_read(realm, discard_chunk, end_of_body, discard_error, controller->task_destination());
-            break;
-        }
-        case Engine::BodyIntent::SyncAccumulate:
-            // AD-HOC: processResponseEndOfBody runs once the direct read of the stream below completes (see
-            //         read_body_in_parallel above).
-            break;
-        }
-    }
-
-    // 9. If fetchParams’s process response consume body is non-null, then:
-    if (algorithms->process_response_consume_body()) {
-        // 1. Let processBody given nullOrBytes be this step: run fetchParams’s process response consume body given
-        //    response and nullOrBytes.
-        auto process_body = GC::create_function(GC::Heap::the(), GC::captures(algorithms, internal_response, response_view), [](auto& algorithms, auto& internal_response, auto& response_view, ByteBuffer bytes) {
-            if (auto body = internal_response->body(); body.has_value()) {
-                if (auto source = body->source(); source.has_value()) {
-                    algorithms->process_response_consume_body()->function()(response_view, *source);
-                    return;
-                }
-            }
-            // A body the transport delivered as slices of one mapping keeps that mapping instead of the bytes read.
-            if (auto const& network_transport = internal_response->network_transport(); network_transport.has_value()) {
-                if (auto whole_body = network_transport->body_channel->whole_body(); whole_body.has_value()) {
-                    algorithms->process_response_consume_body()->function()(response_view, whole_body.release_value());
-                    return;
-                }
-            }
-            algorithms->process_response_consume_body()->function()(response_view, Core::ImmutableBytes::adopt(move(bytes)));
-        });
-
-        // 2. Let processBodyError be this step: run fetchParams’s process response consume body given response and
-        //    failure.
-        auto process_body_error = GC::create_function(GC::Heap::the(), GC::captures(algorithms, response_view, controller, setup_report_timing_steps), [](auto& algorithms, auto& response_view, auto& controller, auto& setup_report_timing_steps, JS::Value) {
-            // AD-HOC: See comment on setup_report_timing_steps above.
-            setup_report_timing_steps->function()(HighResolutionTime::unsafe_shared_current_time());
-            // NB: A failed read does not always close or error the body's stream, which would otherwise end this.
-            end_rendering_pending_operation(controller.ptr());
-            algorithms->process_response_consume_body()->function()(response_view, Infrastructure::FetchAlgorithms::ConsumeBodyFailureTag {});
-        });
-
-        // 3. If internalResponse's body is null, then queue a fetch task to run processBody given null, with
-        //    fetchParams’s task destination.
-        if (!internal_response->body().has_value()) {
-            // AD-HOC: For a sync XHR's body, run processBody directly (see read_body_in_parallel above;
-            //         processResponseEndOfBody already ran, right after it).
-            if (read_body_in_parallel) {
-                algorithms->process_response_consume_body()->function()(response_view, Empty {});
-            } else {
-                Infrastructure::queue_fetch_task(controller, controller->task_destination(), GC::create_function(GC::Heap::the(), GC::captures(algorithms, response_view), [](auto& algorithms, auto& response_view) {
-                    // NB: We have to provide fully_read a callback which accepts a ByteBuffer. Since that's not
-                    //     nullable, we just invoke process_response_consume_body with a null value manually here.
-                    algorithms->process_response_consume_body()->function()(response_view, Empty {});
-                }));
-            }
-        }
-        // 4. Otherwise, fully read internalResponse body given processBody, processBodyError, and fetchParams’s task
-        //    destination.
-        // AD-HOC: For a sync XHR's body, read the stream directly, without the event loop (see the comment at
-        //         read_body_in_parallel above).
-        else if (read_body_in_parallel) {
-            HTML::TemporaryExecutionContext const execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-
-            auto success_steps = GC::create_function(GC::Heap::the(), GC::captures(process_body, process_response_end_of_body), [](auto& process_body, auto& process_response_end_of_body, ByteBuffer bytes) {
-                // NB: processResponseEndOfBody runs first, as step 8's flush algorithm would have: It sets up the fetch
-                //     controller's report timing steps, which the caller may invoke as soon as processBody has run.
-                process_response_end_of_body->function()();
-                process_body->function()(move(bytes));
-            });
-
-            // NB: A body that carries its full contents as an in-memory source (data: URLs, cached responses, and such)
-            //     is read from that directly: Its stream may be populated thru the event loop (Blob::get_stream()
-            //     enqueues from a queued global task, e.g.) — which can't happen while the loop is paused.
-            auto const& network_transport = internal_response->network_transport();
-            auto has_whole_body = network_transport.has_value() && network_transport->body_channel->whole_body().has_value();
-            if (internal_response->body()->source().has_value() || has_whole_body) {
-                // NB: process_body() reads the body's source itself and ignores the bytes passed here.
-                success_steps->function()({});
-                if (network_transport.has_value())
-                    network_transport->handle->post_stop(controller->started_fetch_executor());
-            } else {
-                auto reader = body_view->stream()->get_a_reader();
-                if (reader.is_exception()) {
-                    auto throw_completion = WebIDL::exception_to_throw_completion(realm.vm(), realm, reader.release_error());
-                    process_body_error->function()(throw_completion.release_value());
-                } else {
-                    reader.value()->read_all_bytes(success_steps, process_body_error);
-                }
-            }
-        } else {
-            body_view->fully_read(realm, process_body, process_body_error, controller->task_destination());
-        }
-    }
-}
-
 // https://fetch.spec.whatwg.org/#concept-scheme-fetch
-NonnullRefPtr<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params)
+NonnullRefPtr<PendingResponse> scheme_fetch(Infrastructure::FetchParams const& fetch_params)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'scheme fetch' with: fetch_params @ {}", &fetch_params);
 
@@ -1628,7 +868,7 @@ NonnullRefPtr<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::Fe
         }
 
         // FIXME: This is actually wrong, see note above.
-        return nonstandard_resource_loader_file_or_http_network_fetch(realm, fetch_params);
+        return nonstandard_resource_loader_file_or_http_network_fetch(fetch_params);
     }
     // -> "blob"
     else if (request->current_url().scheme() == "blob"sv) {
@@ -1651,7 +891,7 @@ NonnullRefPtr<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::Fe
             // AD-HOC: The client's snapshot holds what the next step reads from global.
             auto request_environment_creation_url = request_environment.visit(
                 [](Empty) -> URL::URL { VERIFY_NOT_REACHED(); },
-                [](auto const& environment) { return environment->creation_url; });
+                [](auto const& snapshot) { return snapshot->environment.creation_url; });
 
             // 2. If all of the following conditions are true:
             if (
@@ -1691,30 +931,31 @@ NonnullRefPtr<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::Fe
         auto const* blob_object = maybe_blob_object.value().get_pointer<FileAPI::SerializedBlobURLEntry::Blob>();
         if (!blob_object)
             return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Failed to obtain a Blob object from 'blob:' URL"_string));
-        auto const blob = FileAPI::Blob::create(blob_object->data, Utf16String::from_utf8(blob_object->type));
+
+        // NB: The response's body is a copy of the bytes it takes from the blob URL entry's object, which the process that
+        //     made the blob can still write.
+        auto blob_bytes = blob_object->data.bytes();
 
         // 9. Let response be a new response.
         auto response = Infrastructure::Response::create();
 
         // 10. Let fullLength be blob’s size.
-        auto full_length = blob->size();
+        auto full_length = static_cast<u64>(blob_bytes.size());
 
         // 11. Let serializedFullLength be fullLength, serialized and isomorphic encoded.
         auto serialized_full_length = String::number(full_length);
 
         // 12. Let type be blob’s type.
-        auto const& type = blob->type();
+        auto type = Utf16String::from_utf8(blob_object->type);
 
         // 13. If request’s header list does not contain `Range`:
         if (!request->header_list()->contains("Range"sv)) {
             // 1. Let bodyWithType be the result of safely extracting blob.
-            auto body_with_type = safely_extract_body(realm, blob->raw_bytes());
-
             // 2. Set response’s status message to `OK`.
             response->set_status_message("OK"sv);
 
             // 3. Set response’s body to bodyWithType’s body.
-            response->set_body(Infrastructure::ResponseBody::from_fetch_body(body_with_type.body->fetch_body()));
+            response->set_body(Infrastructure::byte_sequence_as_response_body(blob_bytes));
 
             // 4. Set response’s header list to « (`Content-Length`, serializedFullLength), (`Content-Type`, type) ».
             auto content_length_header = HTTP::Header::isomorphic_encode("Content-Length"sv, serialized_full_length);
@@ -1763,16 +1004,14 @@ NonnullRefPtr<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::Fe
             }
 
             // 8. Let slicedBlob be the result of invoking slice blob given blob, rangeStart, rangeEnd + 1, and type.
-            auto sliced_blob = blob->slice_blob(*range_start, *range_end + 1, type);
+            auto sliced_blob_bytes = slice_blob_bytes(blob_bytes, static_cast<i64>(*range_start), static_cast<i64>(*range_end + 1));
 
             // 9. Let slicedBodyWithType be the result of safely extracting slicedBlob.
-            auto sliced_body_with_type = safely_extract_body(realm, sliced_blob->raw_bytes());
-
             // 10. Set response’s body to slicedBodyWithType’s body.
-            response->set_body(Infrastructure::ResponseBody::from_fetch_body(sliced_body_with_type.body->fetch_body()));
+            response->set_body(Infrastructure::byte_sequence_as_response_body(sliced_blob_bytes));
 
             // 11. Let serializedSlicedLength be slicedBlob’s size, serialized and isomorphic encoded.
-            auto serialized_sliced_length = String::number(sliced_blob->size());
+            auto serialized_sliced_length = String::number(sliced_blob_bytes.size());
 
             // 12. Let contentRange be the result of invoking build a content range given rangeStart, rangeEnd, and fullLength.
             auto content_range = HTTP::build_content_range(*range_start, *range_end, full_length);
@@ -1870,12 +1109,12 @@ NonnullRefPtr<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::Fe
         if (!request->destination().has_value())
             return error;
 
-        return nonstandard_resource_loader_file_or_http_network_fetch(realm, fetch_params);
+        return nonstandard_resource_loader_file_or_http_network_fetch(fetch_params);
     }
     // -> HTTP(S) scheme
     else if (Infrastructure::is_http_or_https_scheme(request->current_url().scheme())) {
         // Return the result of running HTTP fetch given fetchParams.
-        return http_fetch(realm, fetch_params);
+        return http_fetch(fetch_params);
     }
 
     // 4. Return a network error.
@@ -1886,7 +1125,7 @@ NonnullRefPtr<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::Fe
 }
 
 // https://fetch.spec.whatwg.org/#concept-http-fetch
-NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params, MakeCORSPreflight make_cors_preflight)
+NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fetch_params, MakeCORSPreflight make_cors_preflight)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP fetch' with: fetch_params @ {}, make_cors_preflight = {}",
         &fetch_params, make_cors_preflight == MakeCORSPreflight::Yes ? "Yes"sv : "No"sv);
@@ -1977,7 +1216,7 @@ NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::Fetc
 
         if (make_cors_preflight == MakeCORSPreflight::Yes && (method_needs_preflight || headers_need_preflight)) {
             // 1. Let preflightResponse be the result of running CORS-preflight fetch given request.
-            pending_preflight_response = cors_preflight_fetch(realm, fetch_params);
+            pending_preflight_response = cors_preflight_fetch(fetch_params);
 
             // NOTE: Step 2 is performed in pending_preflight_response's load callback below.
         }
@@ -1996,7 +1235,7 @@ NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::Fetc
                 request->set_service_workers_mode(Infrastructure::Request::ServiceWorkersMode::None);
 
             // 3. Set response and internalResponse to the result of running HTTP-network-or-cache fetch given fetchParams.
-            return http_network_or_cache_fetch(fetch_params->controller()->realm(), *fetch_params);
+            return http_network_or_cache_fetch(*fetch_params);
         };
 
         if (pending_preflight_response) {
@@ -2025,8 +1264,6 @@ NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::Fetc
 
     pending_actual_response->when_loaded([fetch_params = NonnullRefPtr { fetch_params }, request, response, internal_response, returned_pending_response, response_was_null = !response](NonnullRefPtr<Infrastructure::Response> resolved_actual_response) mutable {
         dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP fetch' pending_actual_response load callback");
-        auto controller = fetch_params->controller();
-        auto& realm = controller->realm();
         if (response_was_null) {
             response = internal_response = resolved_actual_response;
             // 4. If request’s response tainting is "cors" and a CORS check for request and response returns failure,
@@ -2067,8 +1304,6 @@ NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::Fetc
 
         // 6. If internalResponse’s status is a redirect status:
         if (Infrastructure::is_redirect_status(internal_response->status())) {
-            if (WebDriver::BiDi::network_events_enabled())
-                WebDriver::BiDi::network_response_completed(fetch_params, *internal_response, *fetch_params->timing_info());
             // 1. If request is a navigation request, then append to request's navigation timing allow values list
             //    given request and internalResponse.
             if (request->is_navigation_request())
@@ -2089,18 +1324,18 @@ NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::Fetc
             case Infrastructure::Request::RedirectMode::Manual:
                 // 1. If request’s mode is "navigate", then set fetchParams’s controller’s next manual redirect steps
                 //    to run HTTP-redirect fetch given fetchParams and response.
+                // NB: The agent sets the steps when main fetch hands the redirect over, with the response the
+                //     fetch's engine record keeps for the handover.
                 if (request->mode() == Infrastructure::Request::Mode::Navigate) {
+                    // AD-HOC: The WebDriver BiDi response completed steps run here for a navigation's redirect, before
+                    //         main fetch hands it over, as only a navigation's final response reports them later.
+                    report_response_completed(fetch_params, *internal_response);
+
                     auto* engine_record = fetch_params->engine_record();
                     VERIFY(engine_record);
                     auto const& network_transport = internal_response->network_transport();
                     auto* network_transport_handle = network_transport.has_value() ? network_transport->handle.ptr() : nullptr;
-                    engine_record->open_redirect_continuation(network_transport_handle);
-                    controller->set_next_manual_redirect_steps(GC::create_function(GC::Heap::the(), GC::captures(realm, fetch_params, response), [](auto& realm, auto& fetch_params, auto& response) {
-                        // AD-HOC: A redirect that HTTP-redirect fetch returns from without running main fetch is
-                        //         abandoned, as nothing else answers it.
-                        if (http_redirect_fetch(realm, *fetch_params, *response))
-                            fetch_params->controller()->resolve_redirect(Engine::Command::ResolveRedirect::Abandon {});
-                    }));
+                    engine_record->open_redirect_continuation(network_transport_handle, *response);
                 }
                 // 2. Otherwise, set response to an opaque-redirect filtered response whose internal response is
                 //    internalResponse.
@@ -2110,8 +1345,11 @@ NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::Fetc
                 break;
             // -> "follow"
             case Infrastructure::Request::RedirectMode::Follow:
-                // 1. Set response to the result of running HTTP-redirect fetch given fetchParams and response.
-                inner_pending_response = http_redirect_fetch(realm, *fetch_params, *response);
+                // 1. Run the WebDriver BiDi response completed steps with request and response.
+                report_response_completed(fetch_params, *internal_response);
+
+                // 2. Set response to the result of running HTTP-redirect fetch given fetchParams and response.
+                inner_pending_response = http_redirect_fetch(*fetch_params, *response);
                 break;
             default:
                 VERIFY_NOT_REACHED();
@@ -2134,7 +1372,9 @@ NonnullRefPtr<PendingResponse> http_fetch(JS::Realm& realm, Infrastructure::Fetc
 }
 
 // https://fetch.spec.whatwg.org/#concept-http-redirect-fetch
-RefPtr<PendingResponse> http_redirect_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params, Infrastructure::Response& response)
+// NB: These are the steps that check the redirect and prepare the request for its next hop, which return either the
+//     response that HTTP-redirect fetch returns, or the recursive that main fetch runs the hop with.
+RedirectHopPreparation prepare_redirect_hop(Infrastructure::FetchParams const& fetch_params, Infrastructure::Response& response)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP-redirect fetch' with: fetch_params @ {}, response = {}", &fetch_params, &response);
 
@@ -2152,7 +1392,7 @@ RefPtr<PendingResponse> http_redirect_fetch(JS::Realm& realm, Infrastructure::Fe
 
     // 4. If locationURL is null, then return response.
     if (!location_url_or_error.is_error() && !location_url_or_error.value().has_value())
-        return PendingResponse::create(fetch_params, response);
+        return NonnullRefPtr { response };
 
     // AD-HOC: Navigation responses have a RequestServer transfer lease so they can move through the UI process.
     //         This response will be discarded in favor of either a network error or the redirect response, so
@@ -2163,17 +1403,17 @@ RefPtr<PendingResponse> http_redirect_fetch(JS::Realm& realm, Infrastructure::Fe
 
     // 5. If locationURL is failure, then return a network error.
     if (location_url_or_error.is_error())
-        return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Request redirect URL is invalid"_string));
+        return Infrastructure::Response::network_error("Request redirect URL is invalid"_string);
 
     auto location_url = location_url_or_error.release_value().release_value();
 
     // 6. If locationURL’s scheme is not an HTTP(S) scheme, then return a network error.
     if (!Infrastructure::is_http_or_https_scheme(location_url.scheme()))
-        return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Request redirect URL must have HTTP or HTTPS scheme"_string));
+        return Infrastructure::Response::network_error("Request redirect URL must have HTTP or HTTPS scheme"_string);
 
     // 7. If request’s redirect count is 20, then return a network error.
     if (request->redirect_count() == 20)
-        return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Request has reached maximum redirect count of 20"_string));
+        return Infrastructure::Response::network_error("Request has reached maximum redirect count of 20"_string);
 
     // 8. Increase request’s redirect count by 1.
     request->set_redirect_count(request->redirect_count() + 1);
@@ -2184,20 +1424,20 @@ RefPtr<PendingResponse> http_redirect_fetch(JS::Realm& realm, Infrastructure::Fe
         && location_url.includes_credentials()
         && request->origin().has<URL::Origin>()
         && !request->origin().get<URL::Origin>().is_same_origin(location_url.origin())) {
-        return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Request with 'cors' mode and different URL and request origin must not include credentials in redirect URL"_string));
+        return Infrastructure::Response::network_error("Request with 'cors' mode and different URL and request origin must not include credentials in redirect URL"_string);
     }
 
     // 10. If request’s response tainting is "cors" and locationURL includes credentials, then return a network error.
     // NOTE: This catches a cross-origin resource redirecting to a same-origin URL.
     if (request->response_tainting() == Infrastructure::Request::ResponseTainting::CORS && location_url.includes_credentials())
-        return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Request with 'cors' response tainting must not include credentials in redirect URL"_string));
+        return Infrastructure::Response::network_error("Request with 'cors' response tainting must not include credentials in redirect URL"_string);
 
     // 11. If internalResponse’s status is not 303, request’s body is non-null, and request’s body’s source is null, then
     //     return a network error.
     if (internal_response->status() != 303
         && !request->body().has<Empty>()
         && !request->body().get<Infrastructure::FetchBody>().source().has_value()) {
-        return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Request has body but no body source"_string));
+        return Infrastructure::Response::network_error("Request has body but no body source"_string);
     }
 
     // 12. If one of the following is true
@@ -2211,7 +1451,7 @@ RefPtr<PendingResponse> http_redirect_fetch(JS::Realm& realm, Infrastructure::Fe
         // 1. Set request’s method to `GET` and request’s body to null.
         request->set_method("GET"sv);
         request->set_body({});
-        WebDriver::BiDi::remove_network_request_content_length_override(fetch_params);
+        remove_content_length_override(request);
 
         static constexpr Array request_body_header_names {
             "Content-Encoding"sv,
@@ -2275,8 +1515,22 @@ RefPtr<PendingResponse> http_redirect_fetch(JS::Realm& realm, Infrastructure::Fe
         recursive = Recursive::No;
     }
 
+    return recursive;
+}
+
+// https://fetch.spec.whatwg.org/#concept-http-redirect-fetch
+// NB: This is HTTP-redirect fetch for a redirect the engine follows.
+NonnullRefPtr<PendingResponse> http_redirect_fetch(Infrastructure::FetchParams const& fetch_params, Infrastructure::Response& response)
+{
+    auto steps = prepare_redirect_hop(fetch_params, response);
+    if (auto const* returned_response = steps.get_pointer<NonnullRefPtr<Infrastructure::Response>>())
+        return PendingResponse::create(fetch_params, *returned_response);
+    VERIFY(steps.get<Recursive>() == Recursive::Yes);
+
     // 22. Return the result of running main fetch given fetchParams and recursive.
-    return main_fetch(realm, fetch_params, recursive);
+    auto request = fetch_params.request();
+    auto& engine_record = *fetch_params.engine_record();
+    return recursive_main_fetch(fetch_params, engine_violation_reporter(engine_record, request), engine_record.known_hsts_host_provider());
 }
 
 enum class AuthenticationHandled {
@@ -2285,20 +1539,19 @@ enum class AuthenticationHandled {
 };
 
 // https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch
-static void process_http_network_or_cache_response(JS::Object& global_object, Infrastructure::FetchParams const& fetch_params, NonnullRefPtr<Infrastructure::Request> http_request, NonnullRefPtr<Infrastructure::Response> response, NonnullRefPtr<PendingResponse> returned_pending_response, IsAuthenticationFetch is_authentication_fetch, IsNewConnectionFetch is_new_connection_fetch, HTTP::Cookie::IncludeCredentials include_credentials, AuthenticationHandled authentication_handled = AuthenticationHandled::No)
+static void process_http_network_or_cache_response(Infrastructure::FetchParams const& fetch_params, NonnullRefPtr<Infrastructure::Request> http_request, NonnullRefPtr<Infrastructure::Response> response, NonnullRefPtr<PendingResponse> returned_pending_response, IsAuthenticationFetch is_authentication_fetch, IsNewConnectionFetch is_new_connection_fetch, HTTP::Cookie::IncludeCredentials include_credentials, AuthenticationHandled authentication_handled = AuthenticationHandled::No)
 {
-    auto& realm = HTML::relevant_realm(global_object);
     auto request = fetch_params.request();
-    // 12. If httpRequest’s header list contains `Range`, then set response’s range-requested flag.
+    // 13. If httpRequest’s header list contains `Range`, then set response’s range-requested flag.
     if (http_request->header_list()->contains("Range"sv))
         response->set_range_requested(true);
 
-    // 13. Set response’s request-includes-credentials to includeCredentials.
+    // 14. Set response’s request-includes-credentials to includeCredentials.
     response->set_request_includes_credentials(include_credentials == HTTP::Cookie::IncludeCredentials::Yes);
 
     auto inner_pending_response = PendingResponse::create(fetch_params, *response);
 
-    // 14. If response’s status is 401, httpRequest’s response tainting is not "cors", includeCredentials is true,
+    // 15. If response’s status is 401, httpRequest’s response tainting is not "cors", includeCredentials is true,
     //     and request’s traversable for user prompts is a traversable navigable:
     // AD-HOC: Only enter the 401 handling path if the server is requesting an authentication
     //         scheme we can handle with a username/password prompt (Basic or Digest).
@@ -2352,23 +1605,24 @@ static void process_http_network_or_cache_response(JS::Object& global_object, In
                 return;
             }
 
-            if (WebDriver::BiDi::network_events_enabled() && authentication_handled == AuthenticationHandled::No) {
-                auto intercepts = WebDriver::BiDi::get_network_intercepts(fetch_params, "authRequired"sv);
-                if (!intercepts.is_empty()) {
-                    WebDriver::BiDi::block_network_request(fetch_params, response, "authRequired"_string, move(intercepts), WebDriver::BiDi::NetworkContinuation::create([fetch_params = NonnullRefPtr { fetch_params }, http_request, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials](WebDriver::BiDi::NetworkContinuationAction action, RefPtr<Infrastructure::Response> continued_response) {
-                        if (action == WebDriver::BiDi::NetworkContinuationAction::ProvideCredentials) {
+            // AD-HOC: Fetch has no step that runs the WebDriver BiDi auth required steps, which run here, before the
+            //         end user is prompted.
+            if (authentication_handled == AuthenticationHandled::No) {
+                if (can_wait_at_network_phase(fetch_params, Engine::NetworkPhase::AuthRequired)) {
+                    wait_at_network_phase(fetch_params, Engine::NetworkPhase::AuthRequired, response, nullptr, [fetch_params = NonnullRefPtr { fetch_params }, http_request, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials](Engine::NetworkDecision const& decision, RefPtr<Infrastructure::Response> continued_response) {
+                        if (decision.has<Engine::Authenticate>()) {
                             fetch_params->discard_response_body(*continued_response);
-                            auto pending_response = http_network_or_cache_fetch(fetch_params->controller()->realm(), *fetch_params, IsAuthenticationFetch::Yes);
+                            auto pending_response = http_network_or_cache_fetch(*fetch_params, IsAuthenticationFetch::Yes);
                             pending_response->when_loaded([returned_pending_response](NonnullRefPtr<Infrastructure::Response> response) { returned_pending_response->resolve(response); });
-                        } else if (first_is_one_of(action, WebDriver::BiDi::NetworkContinuationAction::CancelAuthentication, WebDriver::BiDi::NetworkContinuationAction::Fail, WebDriver::BiDi::NetworkContinuationAction::ProvideResponse)) {
+                        } else if (decision.has<Engine::CancelAuthentication>() || decision.has<Engine::FailFetch>() || decision.has<Engine::ProvideResponse>()) {
                             returned_pending_response->resolve(*continued_response);
                         } else {
-                            process_http_network_or_cache_response(fetch_params->controller()->realm().global_object(), *fetch_params, http_request, *continued_response, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials, action == WebDriver::BiDi::NetworkContinuationAction::RetryAuthentication ? AuthenticationHandled::No : AuthenticationHandled::Yes);
+                            process_http_network_or_cache_response(*fetch_params, http_request, *continued_response, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials, AuthenticationHandled::Yes);
                         }
-                    }));
+                    });
                     return;
                 }
-                WebDriver::BiDi::network_auth_required(fetch_params, *response);
+                report_network_phase(fetch_params, Engine::NetworkPhase::AuthRequired, response.ptr());
             }
 
             // FIXME: 2. Let username and password be the result of prompting the end user for a username and password,
@@ -2383,12 +1637,12 @@ static void process_http_network_or_cache_response(JS::Object& global_object, In
 
         // 4. Set response to the result of running HTTP-network-or-cache fetch given fetchParams and true.
         fetch_params.discard_response_body(*response);
-        inner_pending_response = http_network_or_cache_fetch(realm, fetch_params, IsAuthenticationFetch::Yes);
+        inner_pending_response = http_network_or_cache_fetch(fetch_params, IsAuthenticationFetch::Yes);
     }
 
     inner_pending_response->when_loaded([fetch_params = NonnullRefPtr { fetch_params }, request, returned_pending_response, is_authentication_fetch, is_new_connection_fetch](NonnullRefPtr<Infrastructure::Response> response) {
         dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP network-or-cache fetch' inner_pending_response load callback");
-        // 15. If response’s status is 407, then:
+        // 16. If response’s status is 407, then:
         if (response->status() == 407) {
             // 1. If request’s traversable for user prompts is "no-traversable", then return a network error.
             if (request->traversable_for_user_prompts().has<Infrastructure::Request::TraversableForUserPrompts>()
@@ -2416,7 +1670,7 @@ static void process_http_network_or_cache_response(JS::Object& global_object, In
 
         auto inner_pending_response = PendingResponse::create(*fetch_params, *response);
 
-        // 16. If all of the following are true
+        // 17. If all of the following are true
         if (
             // - response’s status is 421
             response->status() == 421
@@ -2433,11 +1687,11 @@ static void process_http_network_or_cache_response(JS::Object& global_object, In
             }
             // 2. Set response to the result of running HTTP-network-or-cache fetch given fetchParams,
             //    isAuthenticationFetch, and true.
-            inner_pending_response = http_network_or_cache_fetch(fetch_params->controller()->realm(), *fetch_params, is_authentication_fetch, IsNewConnectionFetch::Yes);
+            inner_pending_response = http_network_or_cache_fetch(*fetch_params, is_authentication_fetch, IsNewConnectionFetch::Yes);
         }
 
         inner_pending_response->when_loaded([returned_pending_response, is_authentication_fetch](NonnullRefPtr<Infrastructure::Response> response) {
-            // 17. If isAuthenticationFetch is true, then create an authentication entry for request and the given
+            // 18. If isAuthenticationFetch is true, then create an authentication entry for request and the given
             //     realm.
             if (is_authentication_fetch == IsAuthenticationFetch::Yes) {
                 // FIXME: "create an authentication entry for request and the given realm"
@@ -2448,102 +1702,10 @@ static void process_http_network_or_cache_response(JS::Object& global_object, In
     });
 }
 
-// https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch
-static NonnullRefPtr<PendingResponse> continue_http_network_or_cache_fetch(JS::Object& global_object, Infrastructure::FetchParams const& fetch_params, NonnullRefPtr<Infrastructure::FetchParams const> http_fetch_params, RefPtr<Infrastructure::Response> response, RefPtr<Infrastructure::Response> stored_response, RefPtr<HTTP::MemoryCache> http_cache, IsAuthenticationFetch is_authentication_fetch, IsNewConnectionFetch is_new_connection_fetch, HTTP::Cookie::IncludeCredentials include_credentials)
-{
-    auto& realm = HTML::relevant_realm(global_object);
-    auto request = fetch_params.request();
-    auto http_request = http_fetch_params->request();
-
-    RefPtr<PendingResponse> pending_forward_response;
-
-    // 10. If response is null, then:
-    if (!response) {
-        // 1. If httpRequest’s cache mode is "only-if-cached", then return a network error.
-        // NB: We skip this step in order to allow the disk cache in RequestServer to handle this request. If a disk
-        //     cache entry does not exist, it will return a network error itself.
-
-        // 2. Let forwardResponse be the result of running HTTP-network fetch given httpFetchParams, includeCredentials,
-        //    and isNewConnectionFetch.
-        pending_forward_response = nonstandard_resource_loader_file_or_http_network_fetch(realm, *http_fetch_params, include_credentials, is_new_connection_fetch, http_cache);
-    } else {
-        pending_forward_response = PendingResponse::create(fetch_params, Infrastructure::Response::create());
-    }
-
-    // AD-HOC: If the controller is already in the non-spec Stopped state, we should report the stop for this request and
-    //         cancel the network request immediately.
-    if (http_fetch_params->control_block().is_stopped()) {
-        if (WebDriver::BiDi::network_events_enabled())
-            WebDriver::BiDi::network_fetch_error(fetch_params, "Fetch was stopped"sv);
-        http_fetch_params->stop_body_transport();
-    }
-
-    auto returned_pending_response = PendingResponse::create(fetch_params);
-
-    pending_forward_response->when_loaded([fetch_params = NonnullRefPtr { fetch_params }, response, stored_response, http_request, http_fetch_params, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials, response_was_null = !response, http_cache](NonnullRefPtr<Infrastructure::Response> resolved_forward_response) mutable {
-        dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP-network-or-cache fetch' pending_forward_response load callback");
-        auto& realm = fetch_params->controller()->realm();
-        if (response_was_null) {
-            auto forward_response = resolved_forward_response;
-
-            // NOTE: TRACE is omitted as it is a forbidden method in Fetch.
-            auto method_is_unsafe = !http_request->method().is_one_of("GET"sv, "HEAD"sv, "OPTIONS"sv);
-
-            // 3. If httpRequest’s method is unsafe and forwardResponse’s status is in the range 200 to 399, inclusive,
-            //    invalidate appropriate stored responses in httpCache, as per the "Invalidation" chapter of HTTP
-            //    Caching, and set storedResponse to null.
-            if (method_is_unsafe && forward_response->status() >= 200 && forward_response->status() <= 399) {
-                if (http_cache)
-                    http_cache->invalidate(http_request->current_url());
-                stored_response = nullptr;
-            }
-
-            // 4. If the revalidatingFlag is set and forwardResponse’s status is 304, then:
-            //     1. Update storedResponse’s header list using forwardResponse’s header list, as per the "Freshening
-            //        Stored Responses upon Validation" chapter of HTTP Caching.
-            //     2. Set response to storedResponse.
-            //     3. Set response’s cache state to "validated".
-            // NB: We only cache fresh responses in WebContent. Revalidation is handled by RequestServer.
-
-            // 5. If response is null, then:
-            if (!response) {
-                // 1. Set response to forwardResponse.
-                response = forward_response;
-
-                // 2. Store httpRequest and forwardResponse in httpCache, as per the "Storing Responses in Caches" chapter of HTTP Caching.
-                // NOTE: If forwardResponse is a network error, this effectively caches the network error, which is
-                //       sometimes known as "negative caching".
-                // NOTE: The associated body info is stored in the cache alongside the response.
-                // NB: The network fetch stores forwardResponse as its headers arrive, before the end of its body can
-                //     finalize the entry.
-            }
-        }
-
-        // 11. Set response’s URL list to a clone of httpRequest’s URL list.
-        response->set_url_list(http_request->url_list());
-
-        if (WebDriver::BiDi::network_events_enabled()) {
-            // NB: Instrumentation may have been enabled after httpRequest was cloned.
-            WebDriver::BiDi::initialize_network_request_with_its_navigable(*http_fetch_params);
-            auto intercepts = WebDriver::BiDi::get_network_intercepts(*http_fetch_params, "responseStarted"sv);
-            if (!response->is_network_error() && !intercepts.is_empty()) {
-                WebDriver::BiDi::block_network_request(*http_fetch_params, response, "responseStarted"_string, move(intercepts), WebDriver::BiDi::NetworkContinuation::create([fetch_params, http_request, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials](WebDriver::BiDi::NetworkContinuationAction, RefPtr<Infrastructure::Response> continued_response) {
-                    process_http_network_or_cache_response(fetch_params->controller()->realm().global_object(), *fetch_params, *http_request, *continued_response, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials);
-                }));
-                return;
-            }
-            WebDriver::BiDi::network_response_started(*http_fetch_params, *response);
-        }
-        process_http_network_or_cache_response(realm.global_object(), *fetch_params, *http_request, *response, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials);
-    });
-
-    // 18. Return response.
-    // NOTE: Typically response’s body’s stream is still being enqueued to after returning.
-    return returned_pending_response;
-}
+static NonnullRefPtr<PendingResponse> continue_http_network_or_cache_fetch(Infrastructure::FetchParams const&, NonnullRefPtr<Infrastructure::FetchParams const> http_fetch_params, RefPtr<Infrastructure::Response> response, RefPtr<Infrastructure::Response> stored_response, RefPtr<HTTP::MemoryCache> http_cache, IsAuthenticationFetch, IsNewConnectionFetch, HTTP::Cookie::IncludeCredentials);
 
 // https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch
-NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params, IsAuthenticationFetch is_authentication_fetch, IsNewConnectionFetch is_new_connection_fetch)
+NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(Infrastructure::FetchParams const& fetch_params, IsAuthenticationFetch is_authentication_fetch, IsNewConnectionFetch is_new_connection_fetch)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP-network-or-cache fetch' with: fetch_params @ {}, is_authentication_fetch = {}, is_new_connection_fetch = {}",
         &fetch_params, is_authentication_fetch == IsAuthenticationFetch::Yes ? "Yes"sv : "No"sv, is_new_connection_fetch == IsNewConnectionFetch::Yes ? "Yes"sv : "No"sv);
@@ -2551,11 +1713,10 @@ NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(JS::Realm& realm, Inf
     // 1. Let request be fetchParams’s request.
     auto request = fetch_params.request();
 
-    if (WebDriver::BiDi::network_events_enabled())
-        WebDriver::BiDi::initialize_network_request(fetch_params);
-
-    if (WebDriver::BiDi::network_configuration_enabled())
-        WebDriver::BiDi::apply_network_cache_behavior(fetch_params);
+    // AD-HOC: Fetch has no step that runs the WebDriver BiDi cache behavior steps, so they run here. Their "bypass",
+    //         which network.setCacheBehavior leaves to the implementation, sets the request's cache mode to "no-store".
+    if (webdriver_bidi_bypasses_cache(fetch_params))
+        request->set_cache_mode(HTTP::CacheMode::NoStore);
 
     // 2. Let httpFetchParams be null.
     RefPtr<Infrastructure::FetchParams const> http_fetch_params;
@@ -2577,15 +1738,7 @@ NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(JS::Realm& realm, Inf
     auto include_credentials = HTTP::Cookie::IncludeCredentials::No;
 
     // 8. Run these steps, but abort when fetchParams is canceled:
-    // NOTE: There's an 'if aborted' check after this anyway, so not doing this is fine and only incurs a small delay.
-    //       For now, support for aborting fetch requests is limited anyway as ResourceLoader doesn't support it.
-    auto aborted = false;
     {
-        ScopeGuard set_aborted = [&] {
-            if (fetch_params.is_canceled())
-                aborted = true;
-        };
-
         // 1. If request’s traversable for user prompts is "no-traversable" and request’s redirect mode is "error",
         //    then set httpFetchParams to fetchParams and httpRequest to request.
         if (request->traversable_for_user_prompts().has<Infrastructure::Request::TraversableForUserPrompts>()
@@ -2806,19 +1959,48 @@ NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(JS::Realm& realm, Inf
         // FIXME: 22. If there’s a proxy-authentication entry, use it as appropriate.
         // NOTE: This intentionally does not depend on httpRequest’s credentials mode.
 
-        // NB: Existing interception overrides still apply after subscriptions or intercepts are removed.
-        WebDriver::BiDi::apply_network_request_header_overrides(*http_fetch_params);
-        if (WebDriver::BiDi::network_configuration_enabled())
-            WebDriver::BiDi::apply_network_extra_headers(*http_fetch_params);
+        apply_generated_header_overrides(*http_request);
 
-        // 23. Set httpCache to the result of determining the HTTP cache partition, given httpRequest.
+        // 23. Run the WebDriver BiDi before request sent steps with request.
+        // AD-HOC: Their update of the request's headers applies to httpRequest, which is the request Fetch sends.
+        update_request_headers_for_webdriver_bidi(*http_fetch_params);
+        if (can_wait_at_network_phase(*http_fetch_params, Engine::NetworkPhase::BeforeRequestSent)) {
+            auto returned_pending_response = PendingResponse::create(fetch_params);
+            wait_at_network_phase(*http_fetch_params, Engine::NetworkPhase::BeforeRequestSent, nullptr, request, [fetch_params = NonnullRefPtr { fetch_params }, http_fetch_params, stored_response, http_cache, is_authentication_fetch, is_new_connection_fetch, include_credentials, returned_pending_response](Engine::NetworkDecision const&, RefPtr<Infrastructure::Response> continued_response) {
+                // NB: Step 8 aborts once fetchParams is canceled, as it can be while the request is blocked.
+                if (fetch_params->is_canceled()) {
+                    returned_pending_response->resolve(Infrastructure::Response::appropriate_network_error(*fetch_params));
+                    return;
+                }
+                auto pending_response = continue_http_network_or_cache_fetch(*fetch_params, *http_fetch_params, continued_response, stored_response, http_cache, is_authentication_fetch, is_new_connection_fetch, include_credentials);
+                pending_response->when_loaded([returned_pending_response](NonnullRefPtr<Infrastructure::Response> response) { returned_pending_response->resolve(response); });
+            });
+            return returned_pending_response;
+        }
+        report_network_phase(*http_fetch_params, Engine::NetworkPhase::BeforeRequestSent, nullptr);
+    }
+
+    return continue_http_network_or_cache_fetch(fetch_params, *http_fetch_params, response, stored_response, http_cache, is_authentication_fetch, is_new_connection_fetch, include_credentials);
+}
+
+// https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch
+// An intercepted request resumes at step 8.24.
+static NonnullRefPtr<PendingResponse> continue_http_network_or_cache_fetch(Infrastructure::FetchParams const& fetch_params, NonnullRefPtr<Infrastructure::FetchParams const> http_fetch_params, RefPtr<Infrastructure::Response> response, RefPtr<Infrastructure::Response> stored_response, RefPtr<HTTP::MemoryCache> http_cache, IsAuthenticationFetch is_authentication_fetch, IsNewConnectionFetch is_new_connection_fetch, HTTP::Cookie::IncludeCredentials include_credentials)
+{
+    auto request = fetch_params.request();
+    auto http_request = http_fetch_params->request();
+
+    // AD-HOC: A response the WebDriver BiDi before request sent steps give the fetch is its response, so no stored
+    //         response replaces it.
+    if (!response) {
+        // 24. Set httpCache to the result of determining the HTTP cache partition, given httpRequest.
         http_cache = determine_the_http_cache_partition(*http_request);
 
-        // 24. If httpCache is null, then set httpRequest’s cache mode to "no-store".
+        // 25. If httpCache is null, then set httpRequest’s cache mode to "no-store".
         if (!http_cache)
             http_request->set_cache_mode(HTTP::CacheMode::NoStore);
 
-        // 25. If httpRequest’s cache mode is neither "no-store" nor "reload", then:
+        // 26. If httpRequest’s cache mode is neither "no-store" nor "reload", then:
         if (http_request->cache_mode() != HTTP::CacheMode::NoStore
             && http_request->cache_mode() != HTTP::CacheMode::Reload) {
             // 1. Set storedResponse to the result of selecting a response from the httpCache, possibly needing
@@ -2849,29 +2031,94 @@ NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(JS::Realm& realm, Inf
     }
 
     // 9. If aborted, then return the appropriate network error for fetchParams.
-    if (aborted)
+    if (fetch_params.is_canceled())
         return PendingResponse::create(fetch_params, Infrastructure::Response::appropriate_network_error(fetch_params));
 
-    if (WebDriver::BiDi::network_events_enabled()) {
-        auto intercepts = WebDriver::BiDi::get_network_intercepts(*http_fetch_params, "beforeRequestSent"sv);
-        if (!intercepts.is_empty()) {
-            auto returned_pending_response = PendingResponse::create(fetch_params);
-            WebDriver::BiDi::block_network_request(*http_fetch_params, nullptr, "beforeRequestSent"_string, move(intercepts), WebDriver::BiDi::NetworkContinuation::create([fetch_params = NonnullRefPtr { fetch_params }, http_fetch_params, response, stored_response, http_cache, is_authentication_fetch, is_new_connection_fetch, include_credentials, returned_pending_response](WebDriver::BiDi::NetworkContinuationAction action, RefPtr<Infrastructure::Response> continued_response) {
-                // AD-HOC: The fetch can be canceled while its request is blocked.
-                if (fetch_params->is_canceled()) {
-                    returned_pending_response->resolve(Infrastructure::Response::appropriate_network_error(*fetch_params));
-                    return;
-                }
-                auto& realm = fetch_params->controller()->realm();
-                auto pending_response = continue_http_network_or_cache_fetch(realm.global_object(), *fetch_params, *http_fetch_params, action == WebDriver::BiDi::NetworkContinuationAction::Continue ? response : continued_response, stored_response, http_cache, is_authentication_fetch, is_new_connection_fetch, include_credentials);
-                pending_response->when_loaded([returned_pending_response](NonnullRefPtr<Infrastructure::Response> response) { returned_pending_response->resolve(response); });
-            }),
-                request);
-            return returned_pending_response;
-        }
-        WebDriver::BiDi::network_before_request_sent(*http_fetch_params);
+    // 10. If response is not null, then run the WebDriver BiDi response started steps with request and response.
+    // NB: They run once response's URL list is set, for a stored response as for one from HTTP-network fetch.
+
+    RefPtr<PendingResponse> pending_forward_response;
+
+    // 11. If response is null, then:
+    if (!response) {
+        // 1. If httpRequest’s cache mode is "only-if-cached", then return a network error.
+        // NB: We skip this step in order to allow the disk cache in RequestServer to handle this request. If a disk
+        //     cache entry does not exist, it will return a network error itself.
+
+        // 2. Let forwardResponse be the result of running HTTP-network fetch given httpFetchParams, includeCredentials,
+        //    and isNewConnectionFetch.
+        pending_forward_response = nonstandard_resource_loader_file_or_http_network_fetch(*http_fetch_params, include_credentials, is_new_connection_fetch, http_cache);
+    } else {
+        pending_forward_response = PendingResponse::create(fetch_params, Infrastructure::Response::create());
     }
-    return continue_http_network_or_cache_fetch(realm.global_object(), fetch_params, *http_fetch_params, response, stored_response, http_cache, is_authentication_fetch, is_new_connection_fetch, include_credentials);
+
+    // AD-HOC: If the controller is already in the non-spec Stopped state, we should report the stop for this request and
+    //         cancel the network request immediately.
+    if (http_fetch_params->control_block().is_stopped()) {
+        report_fetch_error(fetch_params, "Fetch was stopped"_string);
+        http_fetch_params->stop_body_transport();
+    }
+
+    auto returned_pending_response = PendingResponse::create(fetch_params);
+
+    pending_forward_response->when_loaded([fetch_params = NonnullRefPtr { fetch_params }, response, stored_response, http_request, http_fetch_params, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials, response_was_null = !response, http_cache](NonnullRefPtr<Infrastructure::Response> resolved_forward_response) mutable {
+        dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP-network-or-cache fetch' pending_forward_response load callback");
+        if (response_was_null) {
+            auto forward_response = resolved_forward_response;
+
+            // NOTE: TRACE is omitted as it is a forbidden method in Fetch.
+            auto method_is_unsafe = !http_request->method().is_one_of("GET"sv, "HEAD"sv, "OPTIONS"sv);
+
+            // 3. If httpRequest’s method is unsafe and forwardResponse’s status is in the range 200 to 399, inclusive,
+            //    invalidate appropriate stored responses in httpCache, as per the "Invalidation" chapter of HTTP
+            //    Caching, and set storedResponse to null.
+            if (method_is_unsafe && forward_response->status() >= 200 && forward_response->status() <= 399) {
+                if (http_cache)
+                    http_cache->invalidate(http_request->current_url());
+                stored_response = nullptr;
+            }
+
+            // 4. If the revalidatingFlag is set and forwardResponse’s status is 304, then:
+            //     1. Update storedResponse’s header list using forwardResponse’s header list, as per the "Freshening
+            //        Stored Responses upon Validation" chapter of HTTP Caching.
+            //     2. Set response to storedResponse.
+            //     3. Set response’s cache state to "validated".
+            // NB: We only cache fresh responses in WebContent. Revalidation is handled by RequestServer.
+
+            // 5. If response is null, then:
+            if (!response) {
+                // 1. Set response to forwardResponse.
+                response = forward_response;
+
+                // 2. Store httpRequest and forwardResponse in httpCache, as per the "Storing Responses in Caches" chapter of HTTP Caching.
+                // NOTE: If forwardResponse is a network error, this effectively caches the network error, which is
+                //       sometimes known as "negative caching".
+                // NOTE: The associated body info is stored in the cache alongside the response.
+                // NB: The network fetch stores forwardResponse as its headers arrive, before the end of its body can
+                //     finalize the entry.
+            }
+        }
+
+        // 12. Set response’s URL list to a clone of httpRequest’s URL list.
+        response->set_url_list(http_request->url_list());
+
+        // AD-HOC: The WebDriver BiDi response started steps run here, for a stored response and for a response from
+        //         HTTP-network fetch alike.
+        if (!response->is_network_error()) {
+            if (can_wait_at_network_phase(*http_fetch_params, Engine::NetworkPhase::ResponseStarted)) {
+                wait_at_network_phase(*http_fetch_params, Engine::NetworkPhase::ResponseStarted, response, nullptr, [fetch_params, http_request, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials](Engine::NetworkDecision const&, RefPtr<Infrastructure::Response> continued_response) {
+                    process_http_network_or_cache_response(*fetch_params, *http_request, *continued_response, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials);
+                });
+                return;
+            }
+            report_network_phase(*http_fetch_params, Engine::NetworkPhase::ResponseStarted, response.ptr());
+        }
+        process_http_network_or_cache_response(*fetch_params, *http_request, *response, returned_pending_response, is_authentication_fetch, is_new_connection_fetch, include_credentials);
+    });
+
+    // 19. Return response.
+    // NOTE: Typically response’s body’s stream is still being enqueued to after returning.
+    return returned_pending_response;
 }
 
 #if defined(WEB_FETCH_DEBUG)
@@ -2920,103 +2167,7 @@ NonnullRefPtr<Engine::WholeBodyTransport> create_whole_body_transport(Engine::Fe
     return transport;
 }
 
-GC::Ptr<Infrastructure::Body> adopt_navigation_response_body(JS::Realm& realm, Infrastructure::Response& response, Optional<Utf16String> const& request_server_top_level_site, Requests::RequestTransferLeaseKey transfer_lease, RefPtr<Infrastructure::FetchTimingInfo> timing_info, GC::Ref<GC::Function<void(Optional<StringView> error)>> on_network_settled)
-{
-    if (!ResourceLoader::is_initialized())
-        return {};
-
-    // The UI process moved the response to the RequestServer of the given top-level site.
-    auto request_client = ResourceLoader::the().request_client_for_top_level_site(request_server_top_level_site);
-    if (!request_client)
-        return {};
-
-    auto request = request_client->adopt_request(transfer_lease.source_client_id, transfer_lease.source_request_id, Requests::RequestClient::TransferLease::Yes);
-    if (!request)
-        return {};
-
-    HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-
-    // Only the bytes the navigation sniffs are delivered until it decides what the response becomes.
-    auto body_pump = NetworkBodyPump::create(nullptr, Engine::FetchBodyDeliveryGate::NavigationHold::Held, nullptr);
-    body_pump->set_response(response);
-
-    auto network_transport = Engine::NetworkTransportHandle::create(*request);
-    body_pump->delivery_gate()->attach_transport(network_transport);
-    auto& fetch_executor = *HTML::relevant_agent(realm.global_object()).fetch_executor;
-    Engine::Command::NavigationBodyAdopted adopted { network_transport, body_pump->delivery_gate() };
-    fetch_executor.post(move(adopted));
-
-    // The observer hears the body's end at most once. A stop the agent requests is reported in the call, unless the
-    // body ended first.
-    auto network_settled = GC::make_root(on_network_settled);
-    network_transport->set_on_stop_requested([network_settled] {
-        network_settled->function()("Transferred navigation response was stopped"sv);
-    });
-    auto weak_network_transport = network_transport->make_weak_ptr<Engine::NetworkTransportHandle>();
-    auto take_stopped_report = [weak_network_transport]() -> Function<void()> {
-        auto handle = weak_network_transport.strong_ref();
-        if (!handle)
-            return {};
-        return handle->take_on_stop_requested();
-    };
-    network_transport->set_on_teardown([body_pump, take_stopped_report](Requests::Request::TeardownReason reason) {
-        body_pump->handle_network_teardown(reason);
-        auto report_stopped = take_stopped_report();
-        // A body that moves to another owner is reported there.
-        if (reason == Requests::Request::TeardownReason::Stopped && report_stopped)
-            report_stopped();
-    });
-
-    // Until a stop the agent requested reaches the request, the body takes none of its data, and ends as stopped if the
-    // request finishes first.
-    auto is_stop_requested = [weak_network_transport] {
-        auto handle = weak_network_transport.strong_ref();
-        return handle && handle->is_stop_requested();
-    };
-
-    auto cross_origin_isolated_capability = Bindings::principal_host_defined_environment_settings_object(realm).cross_origin_isolated_capability();
-    request->set_unbuffered_request_callbacks(
-        [](NonnullRefPtr<HTTP::HeaderList>, Optional<u32>, Optional<String> const&, Requests::CacheState) { },
-        [body_pump, is_stop_requested](Requests::ResponseData data) {
-            if (is_stop_requested())
-                return;
-            body_pump->handle_network_data(move(data));
-        },
-        [body_pump](Core::ImmutableBytes data) {
-            body_pump->set_cached_response_body(move(data));
-        },
-        [body_pump, timing_info, cross_origin_isolated_capability, network_settled, is_stop_requested, take_stopped_report](u64, Requests::RequestTimingInfo const& request_timing_info, Optional<Requests::NetworkError> network_error) {
-            // A stop requested after the body ended reports nothing.
-            (void)take_stopped_report();
-            if (is_stop_requested()) {
-                body_pump->handle_network_teardown(Requests::Request::TeardownReason::Stopped);
-                return;
-            }
-            if (network_error.has_value()) {
-                network_settled->function()("Transferred navigation response failed"sv);
-                body_pump->handle_network_error("Transferred navigation response failed"sv);
-            } else {
-                // AD-HOC: Nothing reports timing for a navigation fetch, so record the network phases and end time
-                //         here for the Document's navigation timing entry.
-                if (timing_info) {
-                    timing_info->update_final_timings(request_timing_info, cross_origin_isolated_capability);
-                    timing_info->set_end_time(HighResolutionTime::unsafe_shared_current_time());
-                }
-                body_pump->handle_network_complete(request_timing_info.encoded_body_size);
-                network_settled->function()({});
-            }
-        });
-
-    response.set_body(Infrastructure::ResponseBody { body_pump->channel(), {} });
-    response.set_network_transport({
-        .handle = move(network_transport),
-        .body_delivery_gate = body_pump->delivery_gate(),
-        .body_channel = body_pump->channel(),
-    });
-    return create_body_view(realm, response);
-}
-
-static Engine::Event::NetworkActivity::RequestStarted network_request_started(LoadRequest const& load_request, Infrastructure::Request const& request)
+static Engine::Event::TransportActivity::RequestStarted network_request_started(Engine::NetworkLoadRequest const& load_request, Infrastructure::Request const& request)
 {
     Core::ImmutableBytes body;
     if (auto const* fetch_body = request.body().get_pointer<Infrastructure::FetchBody>(); fetch_body && fetch_body->source().has_value())
@@ -3046,7 +2197,7 @@ Utf16String network_request_failed_error_message(Optional<StringView> error_mess
 // https://fetch.spec.whatwg.org/#concept-http-network-fetch
 // Drop-in replacement for 'HTTP-network fetch', but obviously non-standard :^)
 // It also handles file:// URLs since those can also go through ResourceLoader.
-NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params, HTTP::Cookie::IncludeCredentials include_credentials, IsNewConnectionFetch is_new_connection_fetch, RefPtr<HTTP::MemoryCache> http_cache)
+NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_fetch(Infrastructure::FetchParams const& fetch_params, HTTP::Cookie::IncludeCredentials include_credentials, IsNewConnectionFetch is_new_connection_fetch, RefPtr<HTTP::MemoryCache> http_cache)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'non-standard HTTP-network fetch' with: fetch_params @ {}", &fetch_params);
 
@@ -3066,9 +2217,9 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
         load_request_headers->set({ HTTP::TEST_CACHE_ENABLED_HEADER, "1"sv });
     }
 
-    LoadRequest load_request { move(load_request_headers) };
+    Engine::NetworkLoadRequest load_request { move(load_request_headers) };
     load_request.set_url(request->current_url());
-    load_request.set_page(fetch_params.controller()->page());
+    load_request.set_originating_page_id(fetch_params.originating_page_id());
     load_request.set_method(request->method());
     load_request.set_cache_mode(request->cache_mode());
     load_request.set_include_credentials(include_credentials);
@@ -3083,9 +2234,9 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
     load_request.set_network_isolation_key(Infrastructure::determine_the_network_partition_key(*request));
 
     if (auto const& reserved_client = request->reserved_client_snapshot())
-        load_request.set_top_level_creation_url(reserved_client->top_level_creation_url);
+        load_request.set_top_level_creation_url(reserved_client->environment.top_level_creation_url);
     else if (auto const& client = request->client_snapshot())
-        load_request.set_top_level_creation_url(client->top_level_creation_url);
+        load_request.set_top_level_creation_url(client->environment.top_level_creation_url);
 
     if (auto const* body = request->body().get_pointer<Infrastructure::FetchBody>()) {
         if (auto const& source = body->source(); source.has_value())
@@ -3099,12 +2250,11 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
         log_load_request(load_request);
     }
 
-    if (!ResourceLoader::is_initialized()) {
+    auto& network_loader = engine_record->network_loader();
+    if (!network_loader.can_load()) {
         pending_response->resolve(Infrastructure::Response::network_error("ResourceLoader is not initialized"_string));
         return pending_response;
     }
-
-    HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
     // NB: Step 9 runs in NetworkBodyPump::create().
     auto navigation_hold = fetch_params.has_response_body_transfer_lease()
@@ -3128,7 +2278,7 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
             return;
 
         if (network_transport) {
-            Engine::Event::NetworkActivity::ResponseHeaders headers {
+            Engine::Event::TransportActivity::ResponseHeaders headers {
                 .status_code = status_code.value_or(0),
                 .reason_phrase = reason_phrase,
                 .headers = response_headers.headers(),
@@ -3155,7 +2305,7 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
 
         // AD-HOC: RequestServer selects responses from the HTTP cache on WebContent's behalf, so it reports whether
         //         this response was served from a stored response ("local") or from a stored response that the
-        //         server has confirmed is still fresh ("validated"). This stands in for steps 8.25.2 and 10.4 of
+        //         server has confirmed is still fresh ("validated"). This stands in for steps 8.26.2 and 11.4 of
         //         HTTP-network-or-cache fetch, which set the cache state on the stored response.
         switch (cache_state) {
         case Requests::CacheState::NotCached:
@@ -3215,7 +2365,9 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
             return;
 
         if (network_transport && control_block->is_ongoing() && engine_record->network_activity_observers().has_devtools_client()) {
-            Engine::Event::NetworkActivity::ResponseBodyBytes body_bytes { MUST(Core::ImmutableBytes::copy(data.bytes())) };
+            auto const* file_backed_slice = data.file_backed_slice();
+            auto bytes = file_backed_slice ? file_backed_slice->slice : MUST(Core::ImmutableBytes::copy(data.bytes()));
+            Engine::Event::TransportActivity::ResponseBodyBytes body_bytes { move(bytes) };
             engine_record->report_network_activity(network_transport->request_id(), move(body_bytes));
         }
 
@@ -3237,8 +2389,6 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
     // A CORS preflight's network phases are those of its own timing info, not the fetch's.
     auto reports_network_phases = !fetch_params.is_cors_preflight();
     auto complete_load = [fetch_params = NonnullRefPtr { fetch_params }, pending_response, body_pump, request, fetch_timing_info, cross_origin_isolated_capability, engine_record = NonnullRefPtr { *engine_record }, reports_network_phases, load](bool success, Requests::RequestTimingInfo const& timing_info, Optional<StringView> error_message) {
-        HTML::TemporaryExecutionContext execution_context { fetch_params->controller()->realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-
         if (success) {
             auto network_phases = fetch_timing_info->final_network_phases(timing_info, cross_origin_isolated_capability);
             fetch_timing_info->set_network_phases(network_phases);
@@ -3256,7 +2406,7 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
         }
     };
 
-    auto on_complete = [control_block = NonnullRefPtr { fetch_params.control_block() }, engine_record = NonnullRefPtr { *engine_record }, body_pump, complete_load, whole_body_transport, load](bool success, Requests::RequestTimingInfo const& timing_info, Optional<StringView> error_message, Optional<ResourceLoader::NetworkRequestEnd> const& network_request_end) {
+    auto on_complete = [control_block = NonnullRefPtr { fetch_params.control_block() }, engine_record = NonnullRefPtr { *engine_record }, body_pump, complete_load, whole_body_transport, load](bool success, Requests::RequestTimingInfo const& timing_info, Optional<StringView> error_message, Optional<Engine::NetworkLoader::NetworkRequestEnd> const& network_request_end) {
         if (network_request_end.has_value()) {
             if (load->has_ended())
                 return;
@@ -3269,7 +2419,7 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
                 return;
             }
 
-            Engine::Event::NetworkActivity::RequestFinished finished {
+            Engine::Event::TransportActivity::RequestFinished finished {
                 .total_size = network_request_end->total_size,
                 .timing_info = timing_info,
                 .network_error = network_request_end->network_error,
@@ -3298,7 +2448,7 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
     auto transfer_lease = fetch_params.has_response_body_transfer_lease()
         ? Requests::RequestClient::TransferLease::Yes
         : Requests::RequestClient::TransferLease::No;
-    auto network_transport = ResourceLoader::the().load(load_request, move(on_headers_received), move(on_data_received), move(on_cached_body_available), move(on_complete), transfer_lease);
+    auto network_transport = network_loader.load(load_request, move(on_headers_received), move(on_data_received), move(on_cached_body_available), move(on_complete), transfer_lease);
     if (network_transport) {
         engine_record->report_network_activity(network_transport->request_id(), network_request_started(load_request, *request));
         body_pump->delivery_gate()->attach_transport(*network_transport);
@@ -3375,14 +2525,16 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
 
 // https://fetch.spec.whatwg.org/#cors-preflight-fetch-0
 // NB: request is given as its fetch params.
-NonnullRefPtr<PendingResponse> cors_preflight_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params)
+NonnullRefPtr<PendingResponse> cors_preflight_fetch(Infrastructure::FetchParams const& fetch_params)
 {
     auto& request = *fetch_params.request();
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'CORS-preflight fetch' with request @ {}", &request);
 
     // 1. Let preflight be a new request whose method is `OPTIONS`, URL list is a clone of request’s URL list, initiator is
     //    request’s initiator, destination is request’s destination, origin is request’s origin, referrer is request’s referrer,
-    //    referrer policy is request’s referrer policy, mode is "cors", and response tainting is "cors".
+    //    referrer policy is request’s referrer policy, mode is "cors", response tainting is "cors", and WebDriver id is
+    //    request’s WebDriver id.
+    // NB: WebDriver BiDi keeps a request's WebDriver id, and gives the preflight's network events that of request.
     auto preflight = Fetch::Infrastructure::Request::create();
     preflight->set_method("OPTIONS"sv);
     preflight->set_url_list(request.url_list());
@@ -3421,34 +2573,29 @@ NonnullRefPtr<PendingResponse> cors_preflight_fetch(JS::Realm& realm, Infrastruc
     // 6. Let response be the result of running HTTP-network-or-cache fetch given a new fetch params whose request is preflight.
     // FIXME: The spec doesn't say anything about timing_info here, but FetchParams requires a non-null FetchTimingInfo object.
     auto timing_info = Infrastructure::FetchTimingInfo::create();
-    auto& controller_registry = HTML::relevant_agent(realm.global_object()).fetch_controller_registry;
-    auto preflight_controller = Infrastructure::FetchController::create(controller_registry);
-    auto fetch_id = fetch_params.controller()->started_fetch_id();
-    VERIFY(fetch_id.has_value());
-    controller_registry.root_cors_preflight(*fetch_id, preflight_controller);
-    auto preflight_algorithms = Infrastructure::FetchAlgorithms::create(Infrastructure::FetchAlgorithms::Input { Engine::BodyIntent::DrainAndDiscard });
-    auto preflight_fetch_params = Infrastructure::FetchParams::create(*preflight_controller, preflight, preflight_algorithms, timing_info, fetch_params.loader_config_snapshot());
-    preflight_controller->set_realm(realm);
     // AD-HOC: The preflight's network request is loaded for the page of the fetch it is for, and reported as one of
-    //         that fetch's network requests.
-    preflight_controller->set_page(fetch_params.controller()->page());
-    VERIFY(fetch_params.engine_record());
-    preflight_fetch_params->set_engine_record(*fetch_params.engine_record());
-    preflight_fetch_params->set_is_cors_preflight();
+    //         that fetch's network requests. Its fetch params name that fetch's controller, with a control block of
+    //         their own.
+    auto preflight_fetch_params = Infrastructure::FetchParams::create(fetch_params.controller_token(), fetch_params.controller_registry(), Infrastructure::FetchControlBlock::create(), preflight, timing_info, fetch_params.loader_config_snapshot());
+    auto* engine_record = fetch_params.engine_record();
+    VERIFY(engine_record);
+    preflight_fetch_params->set_engine_record(*engine_record);
+    preflight_fetch_params->set_cors_preflight_id(engine_record->start_cors_preflight());
+    preflight_fetch_params->set_originating_page_id(fetch_params.originating_page_id());
 
     auto returned_pending_response = PendingResponse::create(fetch_params);
 
-    auto preflight_response = http_network_or_cache_fetch(realm, preflight_fetch_params);
+    auto preflight_response = http_network_or_cache_fetch(preflight_fetch_params);
 
     preflight_response->when_loaded([request = fetch_params.request(), returned_pending_response, preflight_fetch_params](NonnullRefPtr<Infrastructure::Response> response) {
         dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'CORS-preflight fetch' preflight_response load callback");
 
-        if (WebDriver::BiDi::network_events_enabled()) {
-            if (response->is_network_error())
-                WebDriver::BiDi::network_fetch_error(*preflight_fetch_params, response->network_error_message().value_or("Preflight failed"_string));
-            else
-                WebDriver::BiDi::network_response_completed(*preflight_fetch_params, *response, *preflight_fetch_params->timing_info());
-        }
+        // AD-HOC: A preflight's response, which no fetch response handover takes, runs the WebDriver BiDi fetch error
+        //         or response completed steps here.
+        if (response->is_network_error())
+            report_fetch_error(*preflight_fetch_params, response->network_error_message().value_or("Preflight failed"_string));
+        else
+            report_response_completed(*preflight_fetch_params, response);
 
         // NB: Only the preflight response's headers are read.
         preflight_fetch_params->stop_body_transport();
@@ -3853,10 +3000,9 @@ void evict_http_memory_cache_entries_over_limits()
     HTTPCache::the().evict_until_within_limits();
 }
 
-void clear_http_memory_cache()
+void clear_http_memory_cache_entries()
 {
     HTTPCache::the().clear_cache();
-    HTML::CompiledScriptCache::the().clear();
 }
 
 }

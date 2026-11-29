@@ -12,22 +12,11 @@ namespace Web::HTML {
 
 class HTMLHeadElement final : public HTMLElement {
     WEB_WRAPPABLE(HTMLHeadElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLHeadElement);
-
-public:
-    virtual ~HTMLHeadElement() override;
+    friend struct DOM::RustElementObjectHooks;
 
 private:
-    HTMLHeadElement(DOM::Document&, DOM::QualifiedName);
-
-    virtual bool is_html_head_element() const final { return true; }
+    explicit HTMLHeadElement(DOM::VtableProbe);
+    virtual ~HTMLHeadElement() override = default;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLHeadElement>() const { return is_html_head_element(); }
 
 }

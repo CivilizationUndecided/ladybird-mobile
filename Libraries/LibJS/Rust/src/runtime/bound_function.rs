@@ -8,10 +8,10 @@ use core::cell::{Cell, OnceCell};
 use core::ops::Deref;
 
 use ak::Utf16String;
-use libjs_runtime_macros::Trace;
+use libgc_api::Trace;
 
 use crate::gc::class::{GcCell, cast_ref, define_cell};
-use crate::gc::visitor::{Trace, Visitor};
+use crate::gc::visitor::Visitor;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::execution_context::ExecutionContext;
@@ -41,7 +41,7 @@ struct BoundArguments(OnceCell<Box<[Value]>>);
 
 // SAFETY: Visits every bound argument.
 unsafe impl Trace for BoundArguments {
-    fn trace(&self, visitor: &mut Visitor) {
+    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         if let Some(arguments) = self.0.get() {
             // SAFETY: The arguments are the function's own, which nothing changes once they are set, and only its
             //         destructor frees.

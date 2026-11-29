@@ -71,6 +71,7 @@
 #include <LibWeb/HTML/NavigationParams.h>
 #include <LibWeb/HTML/NavigationParamsDescriptor.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
+#include <LibWeb/HTML/PolicyContainerFromFetchResponse.h>
 #include <LibWeb/HTML/PolicyContainers.h>
 #include <LibWeb/HTML/RemoteNavigable.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
@@ -453,7 +454,7 @@ no_proposed_filename:
 sanitize:
 
     // 14. Adjust filename to be suitable for the local file system.
-    filename = sanitize_suggested_download_filename(filename.value_or({}));
+    filename = sanitize_suggested_download_filename(filename.value_or({})).to_byte_string();
 
     // FIXME: 15. If the platform conventions do not in any way use extensions to determine the types of file on
     //        the file system, then return filename as the filename.
@@ -1019,6 +1020,7 @@ void LocalNavigable::continue_navigation_at_population(NavigationPopulationReque
     output->resource_cleared = result.resource_cleared;
     output->navigation_same_site_status = result.navigation_same_site_status;
     output->inline_content_origin = move(result.inline_content_origin);
+    output->pdf_viewer_origin = move(result.pdf_viewer_origin);
     output->document_id = result.document_id;
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
@@ -2664,8 +2666,10 @@ static void create_navigation_params_by_fetching(
     request->set_redirect_mode(Fetch::Infrastructure::Request::RedirectMode::Manual);
     request->set_replaces_client_id(active_document.relevant_settings_object().id);
     request->set_mode(Fetch::Infrastructure::Request::Mode::Navigate);
-    if (WebDriver::BiDi::network_events_enabled() || WebDriver::BiDi::network_configuration_enabled())
-        WebDriver::BiDi::initialize_network_request(*request, navigable, navigation_id);
+    request->set_observed_navigation(Fetch::Infrastructure::Request::ObservedNavigation {
+        .navigable_id = navigable->id(),
+        .navigation_id = navigation_id.map([](auto const& id) { return id.to_utf8(); }),
+    });
     request->set_referrer(document_state.request_referrer);
     request->set_referrer_policy(document_state.request_referrer_policy);
     request->set_policy_container(source_snapshot_params->source_policy_container);
@@ -3397,7 +3401,7 @@ static void load_document_or_handle_download(GC::Ref<NavigationParams> navigatio
         return;
     }
 
-    output.document_to_create = load_document(navigation_params, sniff_bytes);
+    output.document_to_create = load_document(navigation_params, sniff_bytes, output.pdf_viewer_origin);
 
     if (!output.document_to_create) {
         output.download_handled = handle_navigation_response_as_download(navigation_params, source_allows_downloading, source_interface_origin);
@@ -6543,13 +6547,7 @@ void LocalNavigable::paste(Utf16View text)
     // INTEROP: For middle-click paste, Gecko and Blink also fire the paste event — with the event's clipboard data
     //          reading from the primary selection.
     auto data_store = DragDataStore::create();
-    data_store->add_item({
-        .kind = DragDataStoreItem::Kind::Text,
-        .type_string = "text/plain"_utf16_fly_string,
-        .data = Utf16String::from_utf16(text),
-        .file_data = {},
-        .file_name = {},
-    });
+    data_store->add_text("text/plain"_utf16_fly_string, Utf16String::from_utf16(text));
     m_event_handler.perform_paste_action(data_store, nullptr);
 }
 

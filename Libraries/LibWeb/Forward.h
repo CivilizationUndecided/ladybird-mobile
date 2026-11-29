@@ -40,10 +40,11 @@ class WholeBodyTransport;
 }
 
 // NB: The fetch engine can't include LibGC, so these are declared here. A whole-body transport keeps the callbacks
-//     that fetch gives it, which hold the cells they use in roots.
+//     that fetch gives it, and an engine record the one that resumes main fetch's wait for a preload, which hold the
+//     cells they use in roots.
 GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchBodyDeliveryGate);
 GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchByteChannel);
-GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchEngineRecord);
+GC_UNTRACED_CAPTURE_WITH_ROOTED_CALLBACKS(Web::Fetch::Engine::FetchEngineRecord);
 GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchLoad);
 GC_UNTRACED_CAPTURE_WITH_ROOTED_CALLBACKS(Web::Fetch::Engine::WholeBodyTransport);
 GC_UNTRACED_CAPTURE(Gfx::Typeface);
@@ -60,7 +61,6 @@ class ElementResizeAction;
 class EventHandler;
 class MiddleButtonScrollHandler;
 class InputEventsTarget;
-class LoadRequest;
 class Page;
 class PageClient;
 class Resource;
@@ -473,7 +473,6 @@ class DOMImplementation;
 class DOMTokenList;
 class EditingHostManager;
 class Element;
-class ElementByIdMap;
 class Event;
 class EventHandler;
 class EventTarget;
@@ -495,10 +494,8 @@ class ProcessingInstruction;
 class PseudoElement;
 class QuerySelectorResultCache;
 class Range;
-class RegisteredObserver;
 class SelectorQuery;
 class ShadowRoot;
-class SlotRegistry;
 class SlottableMixin;
 class StaticNodeList;
 class StaticRange;
@@ -576,14 +573,13 @@ class WholeBodyTransport;
 namespace Web::Fetch::Engine::Event {
 
 struct EndOfBody;
-struct NetworkActivity;
+struct TransportActivity;
 
 }
 
 namespace Web::Fetch::Fetching {
 
 class PendingResponse;
-class PreloadWaitHandle;
 class RefCountedFlag;
 
 }
@@ -672,7 +668,6 @@ class DOMParser;
 class DOMStringList;
 class DOMStringMap;
 class DragDataStore;
-class DragEvent;
 class ElementInternals;
 class EventHandler;
 class EventLoop;

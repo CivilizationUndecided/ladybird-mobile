@@ -13,22 +13,12 @@ namespace Web::SVG {
 
 class SVGPathElement final : public SVGGeometryElement {
     WEB_WRAPPABLE(SVGPathElement, SVGGeometryElement);
-    GC_DECLARE_ALLOCATOR(SVGPathElement);
 
 public:
     virtual ~SVGPathElement() override = default;
 
 private:
-    virtual bool is_svg_path_element() const final { return true; }
-
-    SVGPathElement(DOM::Document&, DOM::QualifiedName);
+    explicit SVGPathElement(DOM::RustMadePrefix);
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<SVG::SVGPathElement>() const { return is_svg_path_element(); }
 
 }

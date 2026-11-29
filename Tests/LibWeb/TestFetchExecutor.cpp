@@ -55,9 +55,16 @@ private:
     FetchEngineRecords m_records { make<FetchEngineRecords::Agent>() };
 };
 
+// The engines these tests run never reach main fetch's upgrade step.
+class UnusedKnownHSTSHostProvider final : public KnownHSTSHostProvider {
+public:
+    virtual Optional<bool> known_answer(String const&) const override { VERIFY_NOT_REACHED(); }
+    virtual void look_up(Web::Fetch::Infrastructure::FetchParams const&, String const&, Function<void(bool)>) override { VERIFY_NOT_REACHED(); }
+};
+
 FetchExecutorServices services_for_current_thread()
 {
-    return { .event_loop = Core::EventLoop::current_weak() };
+    return { .event_loop = Core::EventLoop::current_weak(), .known_hsts_host_provider = make_ref_counted<UnusedKnownHSTSHostProvider>() };
 }
 
 // Each task the executor posts holds it until the task has run or been dropped.

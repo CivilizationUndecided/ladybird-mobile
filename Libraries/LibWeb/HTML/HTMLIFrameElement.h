@@ -20,7 +20,6 @@ class WEB_API HTMLIFrameElement final
 
     WEB_WRAPPABLE(HTMLIFrameElement, NavigableContainer);
     LAZY_LOADING_ELEMENT(HTMLIFrameElement);
-    GC_DECLARE_ALLOCATOR(HTMLIFrameElement);
 
 public:
     virtual ~HTMLIFrameElement() override;
@@ -56,14 +55,12 @@ public:
     bool iframe_fullscreen_flag() const { return m_iframe_fullscreen_flag; }
 
 private:
-    HTMLIFrameElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLIFrameElement(DOM::RustMadePrefix);
 
     // ^DOM::Node
-    virtual bool is_html_iframe_element() const override { return true; }
 
     // ^DOM::Element
     virtual void post_connection() override;
-    virtual bool has_post_connection_steps() const override { return true; }
     virtual void removed_from(IsSubtreeRoot, Node* old_ancestor, Node& old_root) override;
     virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
     virtual i32 default_tab_index_value() const override;
@@ -97,12 +94,5 @@ private:
 WEB_API void run_iframe_load_event_steps(HTML::HTMLIFrameElement&);
 
 ReferrerPolicy::ReferrerPolicy determine_iframe_element_referrer_policy(GC::Ptr<DOM::Element> embedder);
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLIFrameElement>() const { return is_html_iframe_element(); }
 
 }

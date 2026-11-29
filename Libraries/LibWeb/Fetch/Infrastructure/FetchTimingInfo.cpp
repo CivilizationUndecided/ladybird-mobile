@@ -6,7 +6,7 @@
 
 #include <LibRequests/RequestTimingInfo.h>
 #include <LibWeb/Fetch/Infrastructure/FetchTimingInfo.h>
-#include <LibWeb/HighResolutionTime/TimeOrigin.h>
+#include <LibWeb/HighResolutionTime/Clocks.h>
 
 namespace Web::Fetch::Infrastructure {
 
@@ -101,6 +101,17 @@ Engine::FetchNetworkPhases FetchTimingInfo::final_network_phases(Requests::Reque
         },
         .final_network_request_start_time = coarsened_request_start_time,
         .final_network_response_start_time = coarsened_response_start_time,
+    };
+}
+
+Optional<Engine::FetchNetworkPhases> FetchTimingInfo::network_phases() const
+{
+    if (!m_final_connection_timing_info.has_value())
+        return {};
+    return Engine::FetchNetworkPhases {
+        .final_connection_timing_info = *m_final_connection_timing_info,
+        .final_network_request_start_time = m_final_network_request_start_time,
+        .final_network_response_start_time = m_final_network_response_start_time,
     };
 }
 

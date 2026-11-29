@@ -16,7 +16,7 @@
 namespace Web::Fetch::Fetching {
 
 // Handles the commands posted for the fetches of the agent on whose thread it runs.
-class FetchEngine final : public Engine::EngineCommandSink {
+class WEB_API FetchEngine final : public Engine::EngineCommandSink {
 public:
     FetchEngine(NonnullRefPtr<Engine::NetworkActivityObservers const>, NonnullOwnPtr<Engine::FetchEngineRecords::Agent>);
 
@@ -27,8 +27,5 @@ private:
     NonnullRefPtr<Engine::NetworkActivityObservers const> m_network_activity_observers;
     Engine::FetchEngineRecords m_records;
 };
-
-// Creates an executor that runs a fetch engine on the current thread's event loop.
-WEB_API NonnullRefPtr<Engine::FetchExecutor> create_inline_fetch_executor(NonnullRefPtr<Engine::NetworkActivityObservers const>);
 
 }

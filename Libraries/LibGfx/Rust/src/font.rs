@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::harfbuzz::{self, HbFont};
+use crate::math_table::MathData;
 use std::borrow::Cow;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -11,15 +13,7 @@ use std::sync::Arc;
 
 unsafe extern "C" {
     fn ladybird_gfx_font_snapshot(font: *const c_void, out_snapshot: *mut FfiFontSnapshot);
-    fn ladybird_gfx_font_glyph_id(font: *const c_void, code_point: u32) -> u32;
-    fn ladybird_gfx_font_contains_glyph(font: *const c_void, code_point: u32) -> bool;
     fn ladybird_gfx_font_is_emoji_font(font: *const c_void) -> bool;
-    fn ladybird_gfx_font_is_invisible(font: *const c_void) -> bool;
-    fn ladybird_gfx_font_measure_text_width(
-        font: *const c_void,
-        text_utf16: *const u16,
-        length_in_code_units: usize,
-    ) -> f32;
     fn ladybird_gfx_font_cascade_list_font_for_code_point(
         list: *const c_void,
         code_point: u32,
@@ -31,7 +25,6 @@ unsafe extern "C" {
     fn ladybird_gfx_font_unref(font: *const c_void);
     fn ladybird_gfx_font_cascade_list_ref(list: *const c_void);
     fn ladybird_gfx_font_cascade_list_unref(list: *const c_void);
-    fn ladybird_gfx_font_cascade_list_equals(list: *const c_void, other: *const c_void) -> bool;
     fn ladybird_gfx_emoji_presentation_for_code_point(
         code_point: u32,
         next_code_point: u32,
@@ -41,18 +34,60 @@ unsafe extern "C" {
     ) -> u8;
 }
 
+/// The box every glyph of a face fits in, as its `head` table records it: in font units from a glyph's origin, with y
+/// pointing up.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoundingBoxInFontUnits {
+    pub x_min: i16,
+    pub y_min: i16,
+    pub x_max: i16,
+    pub y_max: i16,
+    pub units_per_em: u16,
+}
+
+/// What shaping needs of a `Gfx::Font`, which the font lends for as long as it lives.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiShapingFont {
+    /// The font's `hb_font_t`, which is immutable.
+    pub harfbuzz_font: *mut c_void,
+    pub features: *const FfiShapeFeature,
+    pub feature_count: usize,
+}
+
+impl Default for FfiShapingFont {
+    fn default() -> Self {
+        Self {
+            harfbuzz_font: std::ptr::null_mut(),
+            features: std::ptr::null(),
+            feature_count: 0,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FfiFontSnapshot {
     pub id: u64,
+    pub shaping: FfiShapingFont,
     pub ascent: f32,
     pub descent: f32,
     pub line_gap: f32,
     pub x_height: f32,
     pub cap_height: f32,
     pub zero_advance: f32,
+    pub average_character_advance: f32,
+    pub maximum_character_advance: f32,
     pub pixel_size: f32,
     pub point_size: f32,
+    pub has_bounding_box_of_all_glyphs: bool,
+    pub bounding_box_of_all_glyphs: BoundingBoxInFontUnits,
+    pub synthetic_slant: f32,
+    pub has_synthetic_bold: bool,
+    /// Whether the font stands in for one that is still loading, whose glyphs draw nothing.
+    pub is_invisible: bool,
+    pub glyph_count: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -66,8 +101,16 @@ pub struct FontFacts {
     pub x_height: f32,
     pub cap_height: f32,
     pub zero_advance: f32,
+    /// The average and maximum horizontal advances in pixels. A missing metric is zero.
+    pub character_advances: (f32, f32),
     pub pixel_size: f32,
     pub point_size: f32,
+    /// None where the face records no box or an empty one, as bitmap-only faces do.
+    pub bounding_box_of_all_glyphs: Option<BoundingBoxInFontUnits>,
+    /// How far a synthetic oblique moves each point of a glyph along the line, per unit of its height above the
+    /// baseline. Zero for a font that is not slanted synthetically.
+    pub synthetic_slant: f32,
+    pub has_synthetic_bold: bool,
 }
 
 // NB: Layout threads read every entry while they count references to it. The alignment puts the reference counts in
@@ -77,7 +120,10 @@ struct FontEntry {
     id: FontId,
     raw: NonNull<c_void>,
     facts: FontFacts,
-    character_advances: std::sync::OnceLock<(f32, f32)>,
+    shaping: FfiShapingFont,
+    is_invisible: bool,
+    glyph_count: u32,
+    math_data: std::sync::OnceLock<Box<MathData>>,
     // What the font answers about itself that text chunking asks for every character: whether it is an emoji font,
     // and whether it has a glyph for U+0020 SPACE. Each is unknown until first asked.
     is_emoji_font: LazyVerdict,
@@ -109,9 +155,13 @@ impl LazyVerdict {
 
 // SAFETY: Gfx::Font is atomically reference counted, and the retained reference this entry owns
 // keeps it live. Everything the entry answers with is fixed at construction: the snapshot it
-// copied, and the typeface tables the glyph queries read. The font's lazily filled members are
-// each internally synchronized - the HarfBuzz font behind `call_once`, the emoji verdict and the
-// hinting memo behind an atomic word. NB: none of this holds for `Gfx::FontCascadeList`,
+// copied, and the font tables that the glyph queries read through HarfBuzz. The font's lazily
+// filled members are each internally synchronized - the emoji verdict and the hinting memo behind
+// an atomic word. The HarfBuzz font and the features the entry lends for
+// shaping are made before the font is shared and never change: the font made its hb_font_t
+// immutable, and HarfBuzz lets any number of threads shape with, measure and draw from an
+// immutable font at once, since it loads the tables and shaping data it keeps on first use with
+// atomic operations. NB: none of this holds for `Gfx::FontCascadeList`,
 // which writes several unsynchronized caches from its `const` lookups; `FontCascadeListHandle`
 // below is deliberately neither `Send` nor `Sync`.
 unsafe impl Send for FontEntry {}
@@ -151,10 +201,19 @@ impl FontHandle {
                 x_height: snapshot.x_height,
                 cap_height: snapshot.cap_height,
                 zero_advance: snapshot.zero_advance,
+                character_advances: (snapshot.average_character_advance, snapshot.maximum_character_advance),
                 pixel_size: snapshot.pixel_size,
                 point_size: snapshot.point_size,
+                bounding_box_of_all_glyphs: snapshot
+                    .has_bounding_box_of_all_glyphs
+                    .then_some(snapshot.bounding_box_of_all_glyphs),
+                synthetic_slant: snapshot.synthetic_slant,
+                has_synthetic_bold: snapshot.has_synthetic_bold,
             },
-            character_advances: std::sync::OnceLock::new(),
+            shaping: snapshot.shaping,
+            is_invisible: snapshot.is_invisible,
+            glyph_count: snapshot.glyph_count,
+            math_data: std::sync::OnceLock::new(),
             is_emoji_font: LazyVerdict::default(),
             contains_space_glyph: LazyVerdict::default(),
         }))
@@ -182,20 +241,6 @@ impl FontHandle {
         &self.0.facts
     }
 
-    /// The average and maximum horizontal advances in pixels. A missing metric is zero.
-    pub fn character_advances(&self) -> (f32, f32) {
-        unsafe extern "C" {
-            fn ladybird_gfx_font_character_advances(font: *const c_void, average: *mut f32, maximum: *mut f32);
-        }
-        *self.0.character_advances.get_or_init(|| {
-            let mut average = 0.0;
-            let mut maximum = 0.0;
-            // SAFETY: The entry owns a reference to the font, and both out-pointers address local variables.
-            unsafe { ladybird_gfx_font_character_advances(self.as_raw(), &raw mut average, &raw mut maximum) };
-            (average, maximum)
-        })
-    }
-
     #[inline]
     pub fn as_raw(&self) -> *const c_void {
         self.0.raw.as_ptr()
@@ -209,9 +254,9 @@ impl FontHandle {
     }
 
     /// Whether the font stands in for one that is still loading, whose glyphs draw nothing.
+    #[inline]
     pub fn is_invisible(&self) -> bool {
-        // SAFETY: The entry's retained reference keeps the font live.
-        unsafe { ladybird_gfx_font_is_invisible(self.as_raw()) }
+        self.0.is_invisible
     }
 
     pub fn glyph_width(&self, code_point: u32) -> f32 {
@@ -230,26 +275,50 @@ impl FontHandle {
         )
     }
 
+    /// The glyph that the font has for a code point, or zero if it has none.
     pub fn glyph_id_for_code_point(&self, code_point: u32) -> u32 {
-        // SAFETY: The entry's retained reference keeps the font live.
-        unsafe { ladybird_gfx_font_glyph_id(self.as_raw(), code_point) }
+        let mut glyph_id = 0;
+        // SAFETY: The handle keeps its immutable HarfBuzz font live, and the out-pointer addresses a local.
+        let found =
+            unsafe { harfbuzz::hb_font_get_nominal_glyph(self.harfbuzz_font(), code_point, &raw mut glyph_id) } != 0;
+        // A cmap can name a glyph that the face does not have. Such a code point has no glyph.
+        if found && glyph_id < self.0.glyph_count {
+            glyph_id
+        } else {
+            0
+        }
     }
 
     pub fn contains_glyph(&self, code_point: u32) -> bool {
-        let ask = || {
-            // SAFETY: The entry's retained reference keeps the font live.
-            unsafe { ladybird_gfx_font_contains_glyph(self.as_raw(), code_point) }
-        };
+        let ask = || self.glyph_id_for_code_point(code_point) > 0;
         if code_point == u32::from(' ') {
             return self.0.contains_space_glyph.get(ask);
         }
         ask()
     }
 
+    /// The advance of the text shaped as a whole, without any spacing.
     pub fn measure_text_width(&self, text: &[u16]) -> f32 {
-        // SAFETY: The entry's retained reference keeps the font live, and the
-        // text slice stays valid for the synchronous measuring call.
-        unsafe { ladybird_gfx_font_measure_text_width(self.as_raw(), text.as_ptr(), text.len()) }
+        crate::text_shaping::measure_utf16_text_width(self, text)
+    }
+
+    /// The font's immutable HarfBuzz font, which lives as long as the handle.
+    #[inline]
+    pub(crate) fn harfbuzz_font(&self) -> *mut HbFont {
+        self.0.shaping.harfbuzz_font.cast()
+    }
+
+    #[inline]
+    pub(crate) fn math_data_cell(&self) -> &std::sync::OnceLock<Box<MathData>> {
+        &self.0.math_data
+    }
+
+    /// The OpenType features the font is shaped with.
+    #[inline]
+    pub(crate) fn shape_features(&self) -> &[FfiShapeFeature] {
+        // SAFETY: The font lends its features for as long as it lives, which the entry's retained reference makes at
+        //         least as long as the handle, and never changes them.
+        unsafe { ak::slice_from_raw_parts(self.0.shaping.features, self.0.shaping.feature_count) }
     }
 }
 
@@ -366,18 +435,6 @@ impl FontCascadeListHandle {
         self.pointer
     }
 
-    /// Whether both cascades resolve every code point to the same fonts, comparing their frozen selections when
-    /// available. Pending selections retain the face and display state they were published with.
-    /// This is not `==`, which compares the lists' identities.
-    pub fn resolves_like(&self, other: &Self) -> bool {
-        assert!(
-            !self.pointer.is_null() && !other.pointer.is_null(),
-            "Gfx::FontCascadeList pointer must not be null"
-        );
-        // SAFETY: Both handles keep their lists live.
-        unsafe { ladybird_gfx_font_cascade_list_equals(self.pointer, other.pointer) }
-    }
-
     /// The first font of the cascade, or its last resort font if it has none, as Gfx::FontCascadeList::first().
     pub fn first(&self) -> FontHandle {
         assert!(!self.pointer.is_null(), "Gfx::FontCascadeList pointer must not be null");
@@ -453,19 +510,11 @@ impl std::fmt::Debug for FontCascadeListHandle {
 unsafe extern "C" {
     fn ladybird_gfx_font_cascade_list_frozen(list: *const c_void) -> *const c_void;
     fn ladybird_gfx_resolve_pending_face(face_id: u64) -> bool;
-    fn ladybird_gfx_cascade_snapshot_begin(list: *const c_void) -> *const c_void;
-    fn ladybird_gfx_cascade_snapshot_header(snapshot: *const c_void, out_header: *mut FfiCascadeSnapshotHeader);
-    fn ladybird_gfx_cascade_snapshot_fill(
-        snapshot: *const c_void,
-        fallback: bool,
-        out_entries: *mut FfiCascadeSnapshotEntry,
-        out_ranges: *mut FfiCascadeSnapshotRange,
+    fn ladybird_gfx_cascade_snapshot(
+        list: *const c_void,
+        context: *mut c_void,
+        visit: unsafe extern "C" fn(*mut c_void, &FfiCascadeSnapshot),
     );
-    fn ladybird_gfx_cascade_snapshot_system_fallback_features(
-        snapshot: *const c_void,
-        out_features: *mut FfiShapeFeature,
-    );
-    fn ladybird_gfx_cascade_snapshot_end(snapshot: *const c_void);
     fn ladybird_gfx_system_fallback_font(
         code_point: u32,
         weight: u16,
@@ -487,47 +536,57 @@ unsafe extern "C" {
     );
 }
 
+/// A `Gfx::FontCascadeList` as flat arrays, in the order that a lookup visits its entries. C++ lends the arrays and the
+/// fonts for one call.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct FfiCascadeSnapshotHeader {
-    entry_count: usize,
-    range_count: usize,
-    fallback_entry_count: usize,
-    fallback_range_count: usize,
-    last_resort_font: *const c_void,
-    system_fallback_point_size: f32,
-    system_fallback_weight: u16,
-    system_fallback_width: u16,
-    system_fallback_slope: u8,
-    has_system_fallback: bool,
-    system_fallback_feature_count: usize,
+pub struct FfiCascadeSnapshot {
+    pub entries: *const FfiCascadeSnapshotEntry,
+    pub entry_count: usize,
+    /// The `unicode-range` of every entry, one after the other.
+    pub ranges: *const FfiCascadeSnapshotRange,
+    pub range_count: usize,
+    pub fallback_entries: *const FfiCascadeSnapshotEntry,
+    pub fallback_entry_count: usize,
+    pub fallback_ranges: *const FfiCascadeSnapshotRange,
+    pub fallback_range_count: usize,
+    pub last_resort_font: *const c_void,
+    pub system_fallback_features: *const FfiShapeFeature,
+    pub system_fallback_feature_count: usize,
+    pub system_fallback_point_size: f32,
+    pub system_fallback_weight: u16,
+    pub system_fallback_width: u16,
+    pub system_fallback_slope: u8,
+    pub has_system_fallback: bool,
 }
 
 /// A `Gfx::ShapeFeature`: an OpenType feature tag, its value, and whether font-feature-settings set it.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
-struct FfiShapeFeature {
-    tag: [u8; 4],
-    value: u32,
-    set_by_feature_settings: bool,
+pub struct FfiShapeFeature {
+    pub(crate) tag: [u8; 4],
+    pub(crate) value: u32,
+    pub(crate) set_by_feature_settings: bool,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct FfiCascadeSnapshotEntry {
-    font: *const c_void,
-    range_offset: usize,
-    range_count: usize,
-    pending_face_id: u64,
-    pending_state: u8,
-    source_face_id: u64,
+#[derive(Clone, Copy)]
+pub struct FfiCascadeSnapshotEntry {
+    /// The font of the entry, or null for a face that still waits on its load without one.
+    pub font: *const c_void,
+    /// Where the `unicode-range` of the entry starts in the ranges of the snapshot.
+    pub range_offset: usize,
+    pub range_count: usize,
+    /// Zero unless the entry is a face that waits on its load.
+    pub pending_face_id: u64,
+    pub pending_state: u8,
+    pub source_face_id: u64,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct FfiCascadeSnapshotRange {
-    first_code_point: u32,
-    last_code_point: u32,
+#[derive(Clone, Copy)]
+pub struct FfiCascadeSnapshotRange {
+    pub first_code_point: u32,
+    pub last_code_point: u32,
 }
 
 /// Mirrors `Gfx::PendingFontState`.
@@ -995,41 +1054,43 @@ impl FrozenFontList {
         }
     }
 
+    /// The cascade as it selects now.
+    ///
     /// # Safety
     ///
     /// `list` must point to a live, complete `Gfx::FontCascadeList`.
     pub unsafe fn from_cascade_list(list: *const c_void) -> Self {
-        // SAFETY: The caller guarantees the list is live for this synchronous snapshot.
-        let snapshot = unsafe { ladybird_gfx_cascade_snapshot_begin(list) };
-        let mut header = FfiCascadeSnapshotHeader::default();
-        // SAFETY: The snapshot is live until `..._end` below, and the out-pointer addresses a local.
-        unsafe { ladybird_gfx_cascade_snapshot_header(snapshot, &raw mut header) };
-
-        let mut ffi_entries = vec![FfiCascadeSnapshotEntry::default(); header.entry_count];
-        let mut ffi_ranges = vec![FfiCascadeSnapshotRange::default(); header.range_count];
-        let mut ffi_fallback_entries = vec![FfiCascadeSnapshotEntry::default(); header.fallback_entry_count];
-        let mut ffi_fallback_ranges = vec![FfiCascadeSnapshotRange::default(); header.fallback_range_count];
-        // SAFETY: The buffers are exactly the sizes the header asked for.
-        unsafe {
-            ladybird_gfx_cascade_snapshot_fill(snapshot, false, ffi_entries.as_mut_ptr(), ffi_ranges.as_mut_ptr());
-            ladybird_gfx_cascade_snapshot_fill(
-                snapshot,
-                true,
-                ffi_fallback_entries.as_mut_ptr(),
-                ffi_fallback_ranges.as_mut_ptr(),
-            );
+        unsafe extern "C" fn visit(context: *mut c_void, snapshot: &FfiCascadeSnapshot) {
+            // SAFETY: The context is the local below, and C++ lends the snapshot for this call.
+            unsafe { *context.cast::<Option<FrozenFontList>>() = Some(FrozenFontList::from_snapshot(snapshot)) };
         }
-        let mut system_fallback_features = vec![FfiShapeFeature::default(); header.system_fallback_feature_count];
-        // SAFETY: The buffer is exactly the size the header asked for.
-        unsafe {
-            ladybird_gfx_cascade_snapshot_system_fallback_features(snapshot, system_fallback_features.as_mut_ptr())
+        let mut frozen: Option<Self> = None;
+        // SAFETY: The caller guarantees the list is live, and the context outlives the synchronous call.
+        unsafe { ladybird_gfx_cascade_snapshot(list, (&raw mut frozen).cast(), visit) };
+        frozen.expect("a cascade gives one snapshot")
+    }
+
+    /// # Safety
+    ///
+    /// The arrays and the fonts that the snapshot names must be live.
+    unsafe fn from_snapshot(snapshot: &FfiCascadeSnapshot) -> Self {
+        // SAFETY: The caller guarantees that the arrays are live.
+        let (ffi_entries, ffi_ranges, ffi_fallback_entries, ffi_fallback_ranges, system_fallback_features) = unsafe {
+            (
+                ak::slice_from_raw_parts(snapshot.entries, snapshot.entry_count),
+                ak::slice_from_raw_parts(snapshot.ranges, snapshot.range_count),
+                ak::slice_from_raw_parts(snapshot.fallback_entries, snapshot.fallback_entry_count),
+                ak::slice_from_raw_parts(snapshot.fallback_ranges, snapshot.fallback_range_count),
+                ak::slice_from_raw_parts(
+                    snapshot.system_fallback_features,
+                    snapshot.system_fallback_feature_count,
+                ),
+            )
         };
-        let last_resort = (!header.last_resort_font.is_null()).then(|| {
-            // SAFETY: The list owns its last-resort font for the snapshot's duration.
-            unsafe { FontHandle::intern(header.last_resort_font) }
+        let last_resort = (!snapshot.last_resort_font.is_null()).then(|| {
+            // SAFETY: The caller guarantees that the fonts are live.
+            unsafe { FontHandle::intern(snapshot.last_resort_font) }
         });
-        // SAFETY: Nothing above kept a pointer into the snapshot.
-        unsafe { ladybird_gfx_cascade_snapshot_end(snapshot) };
 
         let convert_ranges = |ffi: &[FfiCascadeSnapshotRange]| -> Box<[UnicodeRange]> {
             ffi.iter()
@@ -1039,15 +1100,15 @@ impl FrozenFontList {
                 })
                 .collect()
         };
-        let ranges = convert_ranges(&ffi_ranges);
-        let fallback_ranges = convert_ranges(&ffi_fallback_ranges);
+        let ranges = convert_ranges(ffi_ranges);
+        let fallback_ranges = convert_ranges(ffi_fallback_ranges);
 
         let mut fonts = Vec::new();
         let mut convert_entries = |ffi: &[FfiCascadeSnapshotEntry], ranges: &[UnicodeRange]| -> Box<[FrozenEntry]> {
             ffi.iter()
                 .map(|entry| {
                     let font = (!entry.font.is_null()).then(|| {
-                        // SAFETY: The cascade owns every font the snapshot named.
+                        // SAFETY: The caller guarantees that the fonts are live.
                         let handle = unsafe { FontHandle::intern(entry.font) };
                         fonts.push(handle.clone());
                         handle
@@ -1084,8 +1145,8 @@ impl FrozenFontList {
                 })
                 .collect()
         };
-        let entries = convert_entries(&ffi_entries, &ranges);
-        let fallback_entries = convert_entries(&ffi_fallback_entries, &fallback_ranges);
+        let entries = convert_entries(ffi_entries, &ranges);
+        let fallback_entries = convert_entries(ffi_fallback_entries, &fallback_ranges);
         if let Some(last_resort) = &last_resort {
             fonts.push(last_resort.clone());
         }
@@ -1096,12 +1157,12 @@ impl FrozenFontList {
             ranges,
             fallback_ranges,
             last_resort,
-            system_fallback: header.has_system_fallback.then_some(SystemFallbackStyle {
-                point_size: header.system_fallback_point_size,
-                weight: header.system_fallback_weight,
-                width: header.system_fallback_width,
-                slope: header.system_fallback_slope,
-                features: system_fallback_features.into_boxed_slice(),
+            system_fallback: snapshot.has_system_fallback.then(|| SystemFallbackStyle {
+                point_size: snapshot.system_fallback_point_size,
+                weight: snapshot.system_fallback_weight,
+                width: snapshot.system_fallback_width,
+                slope: snapshot.system_fallback_slope,
+                features: system_fallback_features.into(),
             }),
             fonts: fonts.into_boxed_slice(),
             ascii_cache: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
@@ -1588,12 +1649,11 @@ impl std::fmt::Debug for FrozenFontListRef {
 ///
 /// # Safety
 ///
-/// `list` must point to a live, complete `Gfx::FontCascadeList`.
+/// The arrays and the fonts that the snapshot names must be live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ladybird_gfx_frozen_font_list_build(list: *const c_void) -> *const c_void {
-    assert!(!list.is_null(), "Gfx::FontCascadeList pointer must not be null");
-    // SAFETY: The caller guarantees the list is live for this synchronous snapshot.
-    let frozen = Arc::new(unsafe { FrozenFontList::from_cascade_list(list) });
+pub unsafe extern "C" fn ladybird_gfx_frozen_font_list_build(snapshot: &FfiCascadeSnapshot) -> *const c_void {
+    // SAFETY: Guaranteed by the caller.
+    let frozen = Arc::new(unsafe { FrozenFontList::from_snapshot(snapshot) });
     Arc::into_raw(frozen).cast()
 }
 

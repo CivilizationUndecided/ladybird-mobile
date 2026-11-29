@@ -149,7 +149,7 @@ public:
     void set_long_stack_traces_enabled(bool);
     Optional<Vector<String>> complete_console_input(Utf16String const& input);
 
-    void find_in_page(Utf16String const& query, bool highlight_all);
+    void find_in_page(Utf16String const& query, bool highlight_all, bool case_sensitive);
     void find_in_page_next_match();
     void find_in_page_end();
 
@@ -211,6 +211,7 @@ public:
     Utf16String get_computed_aria_level(DOM::Element& element);
     void set_accessibility_focus_target(DOM::Element& element);
     void set_accessibility_interested();
+    void set_listen_for_dom_mutations();
 
     static u16 get_echo_server_port();
     static void set_echo_server_port(u16 port);
@@ -219,7 +220,7 @@ public:
 
     WebIDL::ExceptionOr<void> set_hsts_policy(Utf16String const& domain, u64 max_age, bool include_sub_domains);
     WebIDL::ExceptionOr<void> ingest_hsts_header(Utf16String const& url, Utf16String const& header_value);
-    WebIDL::ExceptionOr<bool> is_known_hsts_host(Utf16String const& domain);
+    GC::Ref<WebIDL::Promise> is_known_hsts_host(Utf16String const& domain);
 
     void set_browser_zoom(double factor);
     void set_device_pixel_ratio(double ratio);
@@ -300,6 +301,7 @@ public:
     GC::Ref<WebIDL::Promise> advance_permission_clock(WebIDL::UnsignedLongLong milliseconds);
     Vector<String> permission_cache_origins();
     String notifications_state_for_testing();
+    String virtual_authenticator_command_for_testing(Utf16String const& command, Utf16String const& parameters);
     void click_notification_for_testing(NotificationsAPI::Notification&);
     void click_notification_by_id_for_testing(WebIDL::UnsignedLongLong browser_notification_id);
     void dismiss_notification_for_testing(NotificationsAPI::Notification&);
@@ -344,6 +346,7 @@ public:
     void force_parallel_layout();
     GC::Ref<JS::Object> style_engine_counters();
     GC::Ref<JS::Object> style_memory_report();
+    GC::Ref<JS::Object> layout_memory_report();
     u64 style_memory_of_frames();
     void panic_render_state_for_testing();
     Vector<String> style_self_check();

@@ -16,12 +16,9 @@ namespace Web::HTML {
 
 class HTMLDialogElement final : public HTMLElement {
     WEB_WRAPPABLE(HTMLDialogElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLDialogElement);
 
 public:
     virtual ~HTMLDialogElement() override;
-
-    virtual bool is_html_dialog_element() const final { return true; }
 
     virtual void removed_from(IsSubtreeRoot, Node* old_ancestor, Node& old_root) override;
 
@@ -57,7 +54,7 @@ public:
     void command_steps(DOM::Element&, Utf16View) override;
 
 private:
-    HTMLDialogElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLDialogElement(DOM::RustMadePrefix);
     virtual void visit_edges(Cell::Visitor&) override;
 
     virtual void inserted() override;
@@ -87,12 +84,5 @@ private:
     // https://html.spec.whatwg.org/multipage/interactive-elements.html#previously-focused-element
     GC::Ptr<Node> m_previously_focused_element;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLDialogElement>() const { return is_html_dialog_element(); }
 
 }

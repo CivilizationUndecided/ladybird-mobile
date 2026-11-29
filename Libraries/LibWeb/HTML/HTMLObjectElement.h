@@ -20,7 +20,6 @@ class HTMLObjectElement final
     : public NavigableContainer
     , public Layout::ImageProvider {
     WEB_WRAPPABLE(HTMLObjectElement, NavigableContainer)
-    GC_DECLARE_ALLOCATOR(HTMLObjectElement);
 
     enum class Representation {
         Unknown,
@@ -63,9 +62,7 @@ public:
     virtual void adopted_from(DOM::Document&) override;
 
 private:
-    HTMLObjectElement(DOM::Document&, DOM::QualifiedName);
-
-    virtual bool is_html_object_element() const override { return true; }
+    explicit HTMLObjectElement(DOM::RustMadePrefix);
 
     virtual void initialize_element() override;
 
@@ -113,12 +110,5 @@ private:
     HashTable<u64> m_pending_resource_fetches;
     u64 m_last_resource_fetch_id { 0 };
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLObjectElement>() const { return is_html_object_element(); }
 
 }

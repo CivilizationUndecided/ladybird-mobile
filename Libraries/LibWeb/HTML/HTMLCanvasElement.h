@@ -21,7 +21,6 @@ class HTMLCanvasElement final
     : public HTMLElement
     , public CanvasHost {
     WEB_WRAPPABLE(HTMLCanvasElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLCanvasElement);
 
 public:
     using RenderingContext = Variant<GC::Ref<CanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, GC::Ref<ImageBitmapRenderingContext>, Empty>;
@@ -87,13 +86,11 @@ public:
     void ensure_backing_storage();
 
 private:
-    HTMLCanvasElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLCanvasElement(DOM::RustMadePrefix);
 
     virtual void initialize_element() override;
     virtual void finalize() override;
     virtual void visit_edges(Cell::Visitor&) override;
-
-    virtual bool is_html_canvas_element() const override { return true; }
 
     virtual bool is_presentational_hint(Utf16FlyString const&) const override;
     virtual void apply_presentational_hints(Vector<CSS::StyleProperty>&) const override;
@@ -115,12 +112,5 @@ private:
     Optional<Compositing::CanvasId> m_placeholder_canvas_id;
     bool m_placeholder_frame_is_origin_clean { true };
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLCanvasElement>() const { return is_html_canvas_element(); }
 
 }

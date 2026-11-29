@@ -16,7 +16,6 @@ namespace Web::HTML {
 class HTMLFieldSetElement final
     : public HTMLElement {
     WEB_WRAPPABLE(HTMLFieldSetElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLFieldSetElement);
 
 public:
     virtual ~HTMLFieldSetElement() override;
@@ -47,23 +46,14 @@ public:
     void refresh_disabled_state_of_descendant_form_controls();
 
 private:
-    HTMLFieldSetElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLFieldSetElement(DOM::RustMadePrefix);
     virtual void visit_edges(Cell::Visitor&) override;
 
     virtual void attribute_changed(Utf16FlyString const&, Optional<Utf16String> const&, Optional<Utf16String> const&, Optional<Utf16FlyString> const&) override;
     virtual void children_changed(ChildrenChangedMetadata const&) override;
     virtual void inserted() override;
 
-    virtual bool is_html_fieldset_element() const override { return true; }
-
     GC::Ptr<DOM::HTMLCollection> m_elements;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLFieldSetElement>() const { return is_html_fieldset_element(); }
 
 }

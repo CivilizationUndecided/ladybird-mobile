@@ -220,6 +220,7 @@ void HistoryExecutor::finalize_same_document_navigation(GC::Ref<LocalNavigable> 
 
     auto parameters = FinalizeSameDocumentNavigationHistoryOperationParameters {
         .navigable_id = target_navigable->id(),
+        .document_id = target_navigable->active_document()->id(),
         .target_entry = create_same_document_navigation_entry(target_entry),
         .entry_to_replace = move(entry_to_replace_identity),
         .previous_entry_persisted_state = move(previous_entry_persisted_state),
@@ -347,6 +348,7 @@ GC::Ref<GC::Function<void(HistoryNavigationPopulation)>> HistoryExecutor::popula
         output->resource_cleared = result.resource_cleared;
         output->navigation_same_site_status = result.navigation_same_site_status;
         output->inline_content_origin = move(result.inline_content_origin);
+        output->pdf_viewer_origin = move(result.pdf_viewer_origin);
         output->document_id = result.document_id;
         if (result.replacement_document_state.has_value()) {
             output->replacement_document_state = DocumentState::create(result.replacement_document_state->id);

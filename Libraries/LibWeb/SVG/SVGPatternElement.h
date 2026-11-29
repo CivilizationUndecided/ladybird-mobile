@@ -28,7 +28,6 @@ class SVGPatternElement
     , public SVGFitToViewBox
     , public SVGURIReferenceMixin<SupportsXLinkHref::Yes> {
     WEB_WRAPPABLE(SVGPatternElement, SVGElement);
-    GC_DECLARE_ALLOCATOR(SVGPatternElement);
 
 public:
     virtual ~SVGPatternElement() override = default;
@@ -76,14 +75,12 @@ public:
     virtual CSS::ElementBoxKind box_kind() const override { return CSS::ElementBoxKind::NoBox; }
 
 protected:
-    SVGPatternElement(DOM::Document&, DOM::QualifiedName);
+    explicit SVGPatternElement(DOM::RustMadePrefix);
 
     virtual void initialize_element() override;
     virtual void visit_edges(Cell::Visitor&) override;
 
 private:
-    virtual bool is_svg_pattern_element() const final { return true; }
-
     void update_document_pattern_list_membership();
 
     IntrusiveListNode<SVGPatternElement> m_list_node;
@@ -111,12 +108,5 @@ private:
 public:
     using DocumentPatternElementList = IntrusiveList<&SVGPatternElement::m_list_node>;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<SVG::SVGPatternElement>() const { return is_svg_pattern_element(); }
 
 }

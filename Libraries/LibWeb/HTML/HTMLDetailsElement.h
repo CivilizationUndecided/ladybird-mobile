@@ -17,12 +17,9 @@ namespace Web::HTML {
 
 class HTMLDetailsElement final : public HTMLElement {
     WEB_WRAPPABLE(HTMLDetailsElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLDetailsElement);
 
 public:
     virtual ~HTMLDetailsElement() override;
-
-    virtual bool is_html_details_element() const final { return true; }
 
     // https://www.w3.org/TR/html-aria/#el-details
     virtual Optional<ARIA::Role> default_role() const override { return ARIA::Role::group; }
@@ -30,7 +27,7 @@ public:
     bool is_default_summary(HTMLSummaryElement const& summary) const;
 
 private:
-    HTMLDetailsElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLDetailsElement(DOM::RustMadePrefix);
     virtual void visit_edges(Cell::Visitor&) override;
 
     virtual void inserted() override;
@@ -52,12 +49,5 @@ private:
     GC::Ptr<HTML::HTMLSlotElement> m_summary_slot;
     GC::Ptr<HTML::HTMLSlotElement> m_descendants_slot;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLDetailsElement>() const { return is_html_details_element(); }
 
 }

@@ -24,13 +24,10 @@ class WEB_API HTMLSelectElement final
     : public HTMLElement
     , public AutocompleteElement {
     WEB_WRAPPABLE(HTMLSelectElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLSelectElement);
     AUTOCOMPLETE_ELEMENT(HTMLElement, HTMLSelectElement);
 
 public:
     virtual ~HTMLSelectElement() override;
-
-    virtual bool is_html_select_element() const final { return true; }
 
     WebIDL::UnsignedLong size() const;
     void set_size(WebIDL::UnsignedLong);
@@ -153,7 +150,7 @@ public:
 private:
     friend class HTMLOptionElement;
 
-    HTMLSelectElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLSelectElement(DOM::RustMadePrefix);
     virtual void visit_edges(Cell::Visitor&) override;
 
     // ^DOM::Element
@@ -203,12 +200,5 @@ private:
 
 GC::Ptr<HTMLSelectElement> get_nearest_ancestor_select(DOM::Element&);
 GC::Ptr<HTMLSelectElement const> get_nearest_ancestor_select(DOM::Element const&);
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLSelectElement>() const { return is_html_select_element(); }
 
 }

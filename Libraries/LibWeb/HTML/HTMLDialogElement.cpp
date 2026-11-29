@@ -24,10 +24,8 @@
 
 namespace Web::HTML {
 
-GC_DEFINE_ALLOCATOR(HTMLDialogElement);
-
-HTMLDialogElement::HTMLDialogElement(DOM::Document& document, DOM::QualifiedName qualified_name)
-    : HTMLElement(document, move(qualified_name))
+HTMLDialogElement::HTMLDialogElement(DOM::RustMadePrefix prefix)
+    : HTMLElement(prefix)
 {
 }
 
@@ -126,7 +124,7 @@ WebIDL::ExceptionOr<void> HTMLDialogElement::show()
     m_previously_focused_element = document().focused_area();
 
     // 8. Let document be this's node document.
-    GC::Ptr<DOM::Document> document = m_document;
+    GC::Ptr<DOM::Document> document = this->document();
 
     // 9. Let hideUntil be the result of running topmost popover ancestor given this, document's showing hint popover
     //    list, null, and false.
@@ -452,8 +450,8 @@ void HTMLDialogElement::set_close_watcher()
     });
 
     m_close_watcher = CloseWatcher::establish(*document().window(), move(get_enabled_state));
-    m_close_watcher->add_event_listener_without_options(HTML::EventNames::cancel, DOM::IDLEventListener::create(cancel_callback));
-    m_close_watcher->add_event_listener_without_options(HTML::EventNames::close, DOM::IDLEventListener::create(close_callback));
+    m_close_watcher->add_event_listener(HTML::EventNames::cancel, DOM::IDLEventListener::create(cancel_callback), {});
+    m_close_watcher->add_event_listener(HTML::EventNames::close, DOM::IDLEventListener::create(close_callback), {});
 }
 
 // https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-setup-steps
@@ -466,10 +464,10 @@ void HTMLDialogElement::run_dialog_setup_steps()
     VERIFY(is_connected());
 
     // 3. Assert: subject's node document's open dialogs list does not contain subject.
-    VERIFY(!m_document->open_dialogs_list().contains_slow(GC::Ref(*this)));
+    VERIFY(!document().open_dialogs_list().contains_slow(GC::Ref(*this)));
 
     // 4. Add subject to subject's node document's open dialogs list.
-    m_document->open_dialogs_list().append(*this);
+    document().open_dialogs_list().append(*this);
 
     // 5. Set the dialog close watcher with subject.
     set_close_watcher();

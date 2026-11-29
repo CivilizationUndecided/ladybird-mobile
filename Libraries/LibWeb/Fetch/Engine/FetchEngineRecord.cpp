@@ -13,6 +13,7 @@ namespace Web::Fetch::Engine {
 
 static Atomic<u64> s_next_delivery_id { 1 };
 static Atomic<u64> s_next_continuation_id { 1 };
+static Atomic<u64> s_next_cors_preflight_id { 1 };
 
 FetchEngineRecord::FetchEngineRecord(FetchEngineRecords& records, FetchId fetch_id, NonnullOwnPtr<EngineEventSink> event_sink, NonnullRefPtr<NetworkActivityObservers const> network_activity_observers)
     : m_records(records)
@@ -58,9 +59,63 @@ void FetchEngineRecord::stop()
 {
     ASSERT(is_on_owner_thread());
     m_stopped = true;
+    // AD-HOC: A stop, abort or termination ends main fetch's wait for a preloaded response, which Fetch's wait ignores.
+    //         The fetch then ends without a handover.
+    if (m_main_fetch.has<MainFetchWaitsForPreload>())
+        end_main_fetch();
     if (m_redirect_continuation.has_value())
         abandon_redirect();
+    if (m_network_interception.has_value())
+        m_network_interception.release_value().resume(FailFetch {});
     stop_body_transport();
+}
+
+static bool phase_takes(NetworkPhase phase, NetworkDecision const& decision)
+{
+    return decision.visit(
+        [&](ModifyRequest const&) { return phase == NetworkPhase::BeforeRequestSent; },
+        [&](ModifyResponse const&) { return phase != NetworkPhase::BeforeRequestSent; },
+        [&](OneOf<Authenticate, CancelAuthentication> auto const&) { return phase == NetworkPhase::AuthRequired; },
+        [](auto const&) { return true; });
+}
+
+bool FetchEngineRecord::can_wait_at_network_phase(NetworkPhase phase) const
+{
+    ASSERT(is_on_owner_thread());
+    return !m_stopped && m_network_activity_observers->intercepts(phase);
+}
+
+void FetchEngineRecord::wait_at_network_phase(Event::FetchNetworkActivity activity, Function<void(NetworkDecision)> resume)
+{
+    ASSERT(is_on_owner_thread());
+    auto phase = activity.phase();
+    VERIFY(phase.has_value());
+    VERIFY(!m_stopped);
+    VERIFY(!m_network_interception.has_value());
+    ContinuationId continuation_id { s_next_continuation_id.fetch_add(1) };
+    if (auto* records = m_records.ptr())
+        records->did_offer_continuation({}, continuation_id);
+    m_network_interception = NetworkInterception { continuation_id, *phase, move(resume) };
+    activity.offer_interception(continuation_id);
+    report_network_activity(move(activity));
+}
+
+FetchEngineRecord::NetworkInterceptionAnswerResult FetchEngineRecord::resolve_network_interception(ContinuationId continuation_id, NetworkDecision decision)
+{
+    ASSERT(is_on_owner_thread());
+    if (!m_network_interception.has_value() || m_network_interception->id != continuation_id)
+        return NetworkInterceptionAnswerResult::NotOpen;
+    if (!phase_takes(m_network_interception->phase, decision))
+        return NetworkInterceptionAnswerResult::Invalid;
+
+    m_network_interception.release_value().resume(move(decision));
+    return NetworkInterceptionAnswerResult::Settled;
+}
+
+CorsPreflightId FetchEngineRecord::start_cors_preflight()
+{
+    ASSERT(is_on_owner_thread());
+    return CorsPreflightId { s_next_cors_preflight_id.fetch_add(1) };
 }
 
 void FetchEngineRecord::add_network_transport(NetworkTransportHandle& handle, FetchBodyDeliveryGate& delivery_gate)
@@ -76,20 +131,21 @@ void FetchEngineRecord::deliver_body(FetchByteChannel& channel)
     channel.set_delivery_id_unless_closed(DeliveryId { s_next_delivery_id.fetch_add(1) });
 }
 
-void FetchEngineRecord::open_redirect_continuation(NetworkTransportHandle* network_transport)
+void FetchEngineRecord::open_redirect_continuation(NetworkTransportHandle* network_transport, NonnullRefPtr<Infrastructure::Response> response)
 {
     ASSERT(is_on_owner_thread());
     VERIFY(!m_redirect_continuation.has_value());
+    m_manual_redirect_response = move(response);
 
     ContinuationId continuation_id { s_next_continuation_id.fetch_add(1) };
     if (auto* records = m_records.ptr())
-        records->did_offer_redirect_continuation({}, continuation_id);
+        records->did_offer_continuation({}, continuation_id);
     m_redirect_continuation = RedirectContinuation { continuation_id, network_transport };
     if (m_stopped)
         abandon_redirect();
 }
 
-FetchEngineRecord::RedirectAnswerResult FetchEngineRecord::resolve_redirect(ContinuationId continuation_id, Command::ResolveRedirect::Resolution const& resolution)
+FetchEngineRecord::RedirectAnswerResult FetchEngineRecord::resolve_redirect(ContinuationId continuation_id, RedirectAnswer answer)
 {
     ASSERT(is_on_owner_thread());
     if (!m_redirect_continuation.has_value() || m_redirect_continuation->id != continuation_id)
@@ -97,17 +153,20 @@ FetchEngineRecord::RedirectAnswerResult FetchEngineRecord::resolve_redirect(Cont
     if (!m_main_fetch.has<MainFetchEnded>())
         return RedirectAnswerResult::NotHandedOver;
 
-    resolution.visit(
-        [&](Command::ResolveRedirect::Follow) {
-            // NB: Main fetch runs again before the stop of the body transport can end the redirect's load.
-            m_main_fetch = MainFetchRunning {};
-            close_redirect_continuation();
-        },
-        [&](Command::ResolveRedirect::AcceptAsFinal) {
-            m_redirect_continuation.clear();
-            end_fetch_unless_anything_is_left();
-        },
-        [&](Command::ResolveRedirect::Abandon) { abandon_redirect(); });
+    switch (answer) {
+    case RedirectAnswer::Follow:
+        // NB: Main fetch runs again before the stop of the body transport can end the redirect's load.
+        m_main_fetch = MainFetchRunning {};
+        close_redirect_continuation();
+        break;
+    case RedirectAnswer::AcceptAsFinal:
+        m_redirect_continuation.clear();
+        end_fetch_unless_anything_is_left();
+        break;
+    case RedirectAnswer::Abandon:
+        abandon_redirect();
+        break;
+    }
     return RedirectAnswerResult::Settled;
 }
 
@@ -117,6 +176,12 @@ Optional<ContinuationId> FetchEngineRecord::open_redirect_continuation_id() cons
     if (!m_redirect_continuation.has_value())
         return {};
     return m_redirect_continuation->id;
+}
+
+RefPtr<Infrastructure::Response> FetchEngineRecord::take_manual_redirect_response()
+{
+    ASSERT(is_on_owner_thread());
+    return move(m_manual_redirect_response);
 }
 
 void FetchEngineRecord::close_redirect_continuation()
@@ -147,7 +212,7 @@ void FetchEngineRecord::main_fetch_hands_over(Event::ResponseDelivery delivery)
     if (m_main_fetch.has<MainFetchEnded>())
         return;
     VERIFY(m_main_fetch.has<MainFetchRunning>());
-    m_main_fetch = MainFetchEnded {};
+    set_main_fetch_ended();
     m_event_sink->handle_event(move(delivery));
     end_fetch_unless_anything_is_left();
 }
@@ -160,6 +225,27 @@ void FetchEngineRecord::main_fetch_cannot_hand_over()
     end_main_fetch();
 }
 
+void FetchEngineRecord::set_network_loader(NonnullRefPtr<NetworkLoader> network_loader)
+{
+    ASSERT(is_on_owner_thread());
+    m_network_loader = move(network_loader);
+}
+
+NetworkLoader& FetchEngineRecord::network_loader()
+{
+    ASSERT(is_on_owner_thread());
+    VERIFY(m_network_loader);
+    return *m_network_loader;
+}
+
+KnownHSTSHostProvider& FetchEngineRecord::known_hsts_host_provider()
+{
+    ASSERT(is_on_owner_thread());
+    auto* records = m_records.ptr();
+    VERIFY(records);
+    return records->known_hsts_host_provider();
+}
+
 void FetchEngineRecord::defer(Function<void()> work)
 {
     ASSERT(is_on_owner_thread());
@@ -167,26 +253,42 @@ void FetchEngineRecord::defer(Function<void()> work)
         records->defer(move(work));
 }
 
-void FetchEngineRecord::main_fetch_waits_for_preload()
+void FetchEngineRecord::expect_preload_resolution()
+{
+    ASSERT(is_on_owner_thread());
+    if (m_preload_wait_resolution.has<NoPreloadWait>())
+        m_preload_wait_resolution = PreloadWaitUnresolved {};
+}
+
+void FetchEngineRecord::wait_for_preload(Function<void(RefPtr<Infrastructure::Response>)> resume)
 {
     ASSERT(is_on_owner_thread());
     VERIFY(m_main_fetch.has<MainFetchRunning>());
-    m_main_fetch = MainFetchWaitsForPreload {};
+    expect_preload_resolution();
+    if (auto* resolved_early = m_preload_wait_resolution.get_pointer<PreloadWaitResolvedEarly>()) {
+        auto response = move(resolved_early->response);
+        m_preload_wait_resolution = PreloadWaitResolved {};
+        resume(move(response));
+        return;
+    }
+    m_main_fetch = MainFetchWaitsForPreload { move(resume) };
 }
 
-void FetchEngineRecord::main_fetch_stops_waiting_for_preload()
+bool FetchEngineRecord::resolve_preload_wait(RefPtr<Infrastructure::Response> response)
 {
     ASSERT(is_on_owner_thread());
-    VERIFY(m_main_fetch.has<MainFetchWaitsForPreload>());
-    m_main_fetch = MainFetchRunning {};
-}
-
-bool FetchEngineRecord::abandon_preload_wait()
-{
-    ASSERT(is_on_owner_thread());
-    if (!m_main_fetch.has<MainFetchWaitsForPreload>())
+    if (!m_preload_wait_resolution.has<PreloadWaitUnresolved>())
         return false;
-    end_main_fetch();
+
+    auto* waiting = m_main_fetch.get_pointer<MainFetchWaitsForPreload>();
+    if (!waiting) {
+        m_preload_wait_resolution = PreloadWaitResolvedEarly { move(response) };
+        return true;
+    }
+    m_preload_wait_resolution = PreloadWaitResolved {};
+    auto resume = move(waiting->resume);
+    m_main_fetch = MainFetchRunning {};
+    resume(move(response));
     return true;
 }
 
@@ -198,9 +300,16 @@ void FetchEngineRecord::did_end_load()
     end_fetch_unless_anything_is_left();
 }
 
-void FetchEngineRecord::end_main_fetch()
+void FetchEngineRecord::set_main_fetch_ended()
 {
     m_main_fetch = MainFetchEnded {};
+    if (m_preload_wait_resolution.has<PreloadWaitResolvedEarly>())
+        m_preload_wait_resolution = PreloadWaitResolved {};
+}
+
+void FetchEngineRecord::end_main_fetch()
+{
+    set_main_fetch_ended();
     end_fetch_unless_anything_is_left();
 }
 
@@ -209,6 +318,7 @@ void FetchEngineRecord::end_fetch_unless_anything_is_left()
     if (m_ended || !m_main_fetch.has<MainFetchEnded>() || m_live_load_count > 0 || m_redirect_continuation.has_value())
         return;
     m_ended = true;
+    m_network_loader = nullptr;
     m_event_sink->handle_event(Event::FetchEnded {});
 }
 
@@ -250,10 +360,33 @@ FetchEngineRecords::FetchEngineRecords(NonnullOwnPtr<Agent> agent)
 {
 }
 
+FetchEngineRecords::~FetchEngineRecords()
+{
+    // NB: A continuation that waits for the agent can hold the last reference to its own record, so the records drop
+    //     those continuations, which never run.
+    Vector<NonnullRefPtr<FetchEngineRecord>> waiting_records;
+    for (auto& [fetch_id, record] : m_records) {
+        if (record->m_network_interception.has_value() || record->m_main_fetch.has<FetchEngineRecord::MainFetchWaitsForPreload>())
+            waiting_records.append(*record);
+    }
+    for (auto& record : waiting_records) {
+        record->m_network_interception.clear();
+        if (auto* waiting_for_preload = record->m_main_fetch.get_pointer<FetchEngineRecord::MainFetchWaitsForPreload>())
+            waiting_for_preload->resume = nullptr;
+    }
+}
+
 void FetchEngineRecords::attach_to_executor(FetchExecutor& executor)
 {
     VERIFY(!m_executor);
     m_executor = &executor;
+}
+
+KnownHSTSHostProvider& FetchEngineRecords::known_hsts_host_provider()
+{
+    ASSERT(is_on_owner_thread());
+    VERIFY(m_executor);
+    return m_executor->known_hsts_host_provider();
 }
 
 void FetchEngineRecords::defer(Function<void()> work)
@@ -291,23 +424,23 @@ void FetchEngineRecords::stop(FetchId fetch_id)
     record->stop();
 }
 
-FetchEngineRecords::RedirectAnswerOutcome FetchEngineRecords::resolve_redirect(Command::ResolveRedirect const& resolve)
+FetchEngineRecords::RedirectAnswerOutcome FetchEngineRecords::resolve_redirect(FetchId fetch_id, ContinuationId continuation_id, RedirectAnswer answer)
 {
     ASSERT(is_on_owner_thread());
-    if (resolve.fetch_id > m_last_started_fetch_id) {
+    if (fetch_id > m_last_started_fetch_id) {
         m_agent->misbehaved("The agent resolved a redirect of a fetch it has not started"sv);
         return RedirectAnswerMisbehaved {};
     }
-    if (resolve.continuation_id > m_last_offered_continuation_id) {
+    if (continuation_id > m_last_offered_continuation_id) {
         m_agent->misbehaved("The agent resolved a redirect the engine never offered"sv);
         return RedirectAnswerMisbehaved {};
     }
 
-    auto found_record = m_records.get(resolve.fetch_id);
+    auto found_record = m_records.get(fetch_id);
     if (!found_record.has_value())
         return RedirectAnswerDropped {};
     NonnullRefPtr record = **found_record;
-    switch (record->resolve_redirect(resolve.continuation_id, resolve.resolution)) {
+    switch (record->resolve_redirect(continuation_id, answer)) {
     case FetchEngineRecord::RedirectAnswerResult::Settled:
         return record;
     case FetchEngineRecord::RedirectAnswerResult::NotOpen:
@@ -319,28 +452,67 @@ FetchEngineRecords::RedirectAnswerOutcome FetchEngineRecords::resolve_redirect(C
     VERIFY_NOT_REACHED();
 }
 
-void FetchEngineRecords::did_offer_redirect_continuation(Badge<FetchEngineRecord>, ContinuationId continuation_id)
+void FetchEngineRecords::did_offer_continuation(Badge<FetchEngineRecord>, ContinuationId continuation_id)
 {
     ASSERT(is_on_owner_thread());
     m_last_offered_continuation_id = continuation_id;
 }
 
-void FetchEngineRecords::abandon_preload_wait(FetchId fetch_id)
+void FetchEngineRecords::resolve_network_interception(Command::ResolveNetworkInterception answer)
+{
+    ASSERT(is_on_owner_thread());
+    if (answer.fetch_id > m_last_started_fetch_id) {
+        m_agent->misbehaved("The agent answered a network interception of a fetch it has not started"sv);
+        return;
+    }
+    if (answer.continuation_id > m_last_offered_continuation_id) {
+        m_agent->misbehaved("The agent answered a network interception the engine never offered"sv);
+        return;
+    }
+
+    auto found_record = m_records.get(answer.fetch_id);
+    if (!found_record.has_value())
+        return;
+    NonnullRefPtr record = **found_record;
+    switch (record->resolve_network_interception(answer.continuation_id, move(answer.decision))) {
+    case FetchEngineRecord::NetworkInterceptionAnswerResult::Settled:
+    case FetchEngineRecord::NetworkInterceptionAnswerResult::NotOpen:
+        return;
+    case FetchEngineRecord::NetworkInterceptionAnswerResult::Invalid:
+        m_agent->misbehaved("The agent answered a network interception with a decision its phase does not take"sv);
+        return;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+void FetchEngineRecords::resolve_preload_wait(FetchId fetch_id, RefPtr<Infrastructure::Response> response)
 {
     ASSERT(is_on_owner_thread());
     if (fetch_id > m_last_started_fetch_id) {
-        m_agent->misbehaved("The agent abandoned a preload wait of a fetch it has not started"sv);
+        m_agent->misbehaved("The agent resolved a preload wait of a fetch it has not started"sv);
         return;
     }
 
     auto found_record = m_records.get(fetch_id);
     if (!found_record.has_value())
         return;
+    if (response && !response->is_network_error()) {
+        auto body = response->unsafe_response()->body();
+        if (!body.has_value() || !body->holds_all_its_bytes()) {
+            m_agent->misbehaved("The agent resolved a preload wait with a response whose body is not all its bytes"sv);
+            return;
+        }
+    }
+
     NonnullRefPtr record = **found_record;
-    if (record->has_ended())
+    if (record->main_fetch_has_ended())
         return;
-    if (!record->abandon_preload_wait())
-        m_agent->misbehaved("The agent abandoned a preload wait of a fetch that waits for no preload"sv);
+    if (!record->has_preload_candidate()) {
+        m_agent->misbehaved("The agent resolved a preload wait of a fetch whose main fetch waits for no preload"sv);
+        return;
+    }
+    if (!record->resolve_preload_wait(move(response)))
+        m_agent->misbehaved("The agent resolved a preload wait twice"sv);
 }
 
 void FetchEngineRecords::add_network_transport(NetworkTransportHandle& handle, FetchBodyDeliveryGate& delivery_gate)

@@ -23,7 +23,6 @@ class HTMLButtonElement final
     : public HTMLElement
     , public PopoverTargetAttributes {
     WEB_WRAPPABLE(HTMLButtonElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLButtonElement);
 
 public:
     virtual ~HTMLButtonElement() override;
@@ -90,9 +89,7 @@ public:
 private:
     virtual void visit_edges(Visitor&) override;
 
-    virtual bool is_html_button_element() const override { return true; }
-
-    HTMLButtonElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLButtonElement(DOM::RustMadePrefix);
 
     // ^DOM::Element
     virtual i32 default_tab_index_value() const override;
@@ -102,12 +99,5 @@ private:
     TypeAttributeState m_type_state { TypeAttributeState::Auto };
     GC::Ptr<DOM::Element> m_command_for_element;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLButtonElement>() const { return is_html_button_element(); }
 
 }

@@ -32,7 +32,6 @@ namespace Web::HTML {
 
 class HTMLFormElement final : public HTMLElement {
     WEB_WRAPPABLE(HTMLFormElement, HTMLElement);
-    GC_DECLARE_ALLOCATOR(HTMLFormElement);
 
 public:
     virtual ~HTMLFormElement() override;
@@ -121,9 +120,8 @@ public:
     void associated_element_submit_button_state_changed(Badge<FormAssociatedElement>, HTMLElement&);
 
 private:
-    HTMLFormElement(DOM::Document&, DOM::QualifiedName);
+    explicit HTMLFormElement(DOM::RustMadePrefix);
 
-    virtual bool is_html_form_element() const override { return true; }
     virtual void visit_edges(Cell::Visitor&) override;
     virtual void inserted() override;
 
@@ -184,12 +182,5 @@ private:
 
     GC::Ptr<DOM::DOMTokenList> m_rel_list;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<HTML::HTMLFormElement>() const { return is_html_form_element(); }
 
 }

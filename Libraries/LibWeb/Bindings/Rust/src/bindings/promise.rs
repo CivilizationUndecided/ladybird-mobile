@@ -10,6 +10,7 @@
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use libjs_rust::api::ref_cell_for_trace;
 
 use libjs_rust::api::{
     Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, Must, NativeFunction, Object, Promise, PromiseCapability,
@@ -210,7 +211,7 @@ pub(crate) struct NativeSteps<C, S> {
 
 // SAFETY: The steps are a plain function, which holds no cells.
 unsafe impl<C: Trace, S> Trace for NativeSteps<C, S> {
-    fn trace(&self, visitor: &mut Visitor) {
+    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         self.captures.trace(visitor);
     }
 }
@@ -375,7 +376,6 @@ pub(crate) fn get_promise_for_wait_for_all(vm: &Vm, realm: Gc<Realm>, promises: 
 /// The state of waiting for all of some promises, https://webidl.spec.whatwg.org/#wait-for-all, whose success and
 /// failure steps settle `promise`.
 #[derive(Trace)]
-#[gc(crate = libjs_rust)]
 struct WaitForAll {
     promise: WebIdlPromise,
     realm: Gc<Realm>,
@@ -542,7 +542,7 @@ struct CapturedSteps<C> {
 
 // SAFETY: The steps are a plain function, which holds no cells.
 unsafe impl<C: Trace> Trace for CapturedSteps<C> {
-    fn trace(&self, visitor: &mut Visitor) {
+    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         self.captures.trace(visitor);
     }
 }
@@ -558,8 +558,9 @@ struct PendingSteps(RefCell<Option<Box<dyn DeferredSteps>>>);
 
 // SAFETY: The steps that have not run are all the cells this reaches.
 unsafe impl Trace for PendingSteps {
-    fn trace(&self, visitor: &mut Visitor) {
-        if let Some(steps) = &*self.0.borrow() {
+    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
+        // SAFETY: Nothing takes the steps while a collection traces them.
+        if let Some(steps) = unsafe { ref_cell_for_trace(&self.0) } {
             steps.trace(visitor);
         }
     }

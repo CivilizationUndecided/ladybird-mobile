@@ -719,6 +719,8 @@ void ConnectionFromClient::start_aia_fetch(ByteString const& url, ByteString con
     set_option(CURLOPT_WRITEFUNCTION, aia_write_body);
     set_option(CURLOPT_WRITEDATA, fetch.ptr());
     set_option(CURLOPT_PROXY, proxy.has_value() ? proxy->to_curl_url().characters() : "");
+    if (auto result = configure_tls_handshake(easy_handle); result != CURLE_OK)
+        dbgln("RequestServer: AIA fetch failed to configure its TLS handshake: {}", curl_easy_strerror(result));
 
     curl_slist* resolve_list = nullptr;
     for (auto const& entry : { move(resolve_entry), curl_resolve_entry_for_proxy(proxy) }) {
@@ -872,6 +874,31 @@ void ConnectionFromClient::resolve_host(u64 lookup_id, ByteString host)
                 addresses.append(address.visit([](auto const& address) { return ByteString { MUST(address.to_string()) }; }));
             self->async_host_resolved(lookup_id, move(addresses));
         });
+}
+
+void ConnectionFromClient::look_up_known_hsts_host(u64 lookup_id, String host)
+{
+    if (m_pending_known_hsts_host_lookups.contains(lookup_id)) {
+        did_misbehave("reused live HSTS lookup ID");
+        return;
+    }
+
+    auto control_connection = ControlConnectionFromClient::the();
+    if (!control_connection.has_value()) {
+        async_looked_up_known_hsts_host(lookup_id, true);
+        return;
+    }
+
+    m_pending_known_hsts_host_lookups.set(lookup_id);
+    control_connection->async_look_up_known_hsts_host(client_id(), lookup_id, host);
+}
+
+bool ConnectionFromClient::looked_up_known_hsts_host(Badge<ControlConnectionFromClient>, u64 lookup_id, bool is_known)
+{
+    if (!m_pending_known_hsts_host_lookups.remove(lookup_id))
+        return false;
+    async_looked_up_known_hsts_host(lookup_id, is_known);
+    return true;
 }
 
 void ConnectionFromClient::ensure_connection(u64 request_id, URL::URL url, ::RequestServer::CacheLevel cache_level)

@@ -18,7 +18,6 @@ class SVGAElement final
     , public SVGURIReferenceMixin<SupportsXLinkHref::Yes>
     , public HTML::HyperlinkElementUtils {
     WEB_WRAPPABLE(SVGAElement, SVGGraphicsElement);
-    GC_DECLARE_ALLOCATOR(SVGAElement);
 
 public:
     virtual ~SVGAElement() override;
@@ -32,10 +31,8 @@ public:
     virtual CSS::ElementBoxKind box_kind() const override;
 
 private:
-    SVGAElement(DOM::Document&, DOM::QualifiedName);
+    explicit SVGAElement(DOM::RustMadePrefix);
     virtual void visit_edges(Cell::Visitor&) override;
-
-    virtual bool is_svg_a_element() const override { return true; }
 
     // ^DOM::Element
     virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
@@ -55,12 +52,5 @@ private:
 
     GC::Ptr<SVGAnimatedString> m_target;
 };
-
-}
-
-namespace Web::DOM {
-
-template<>
-inline bool Node::fast_is<SVG::SVGAElement>() const { return is_svg_a_element(); }
 
 }
