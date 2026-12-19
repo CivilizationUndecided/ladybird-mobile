@@ -188,6 +188,8 @@ static constexpr qreal HORIZONTAL_TAB_FOOT_RADIUS = 8;
 static constexpr int TAB_DRAG_IMAGE_MARGIN = 48;
 // A tab starts to be dragged once the mouse has moved this far with the button down.
 static constexpr int TAB_DRAG_START_DISTANCE = 4;
+// A finger rolls further than that in a tap.
+static constexpr int TAB_DRAG_START_DISTANCE_FOR_TOUCH = 24;
 // How far off the tab strip a dragged tab can be pulled, or dropped, and still stay in it.
 static constexpr int TAB_DETACH_DISTANCE = 40;
 // A closing tab fades out over this much of the time the other tabs take to close the gap it leaves.
@@ -1815,6 +1817,7 @@ void TabBar::mousePressEvent(QMouseEvent* event)
         auto rect_of_current_tab = visual_tab_rect(pressed_tab);
         m_position_in_selected_tab_while_dragging = event->pos() - rect_of_current_tab.topLeft();
         m_drag_start_position = event->pos();
+        m_drag_is_by_touch = event->pointingDevice() && event->pointingDevice()->type() == QInputDevice::DeviceType::TouchScreen;
     }
 
     // NB: QTabBar finds the pressed tab without our scroll offset, so we select it ourselves.
@@ -1851,8 +1854,8 @@ void TabBar::mouseMoveEvent(QMouseEvent* event)
         auto pressed_tab_index = m_tab_widget ? m_tab_widget->index_of(m_pressed_tab) : -1;
         if (pressed_tab_index < 0 || pressed_tab_index != currentIndex()) {
             m_pressed_tab = nullptr;
-        } else if ((event->pos() - m_drag_start_position).manhattanLength() >= TAB_DRAG_START_DISTANCE) {
-            start_tab_drag(pressed_tab_index);
+        } else if ((event->pos() - m_drag_start_position).manhattanLength() >= (m_drag_is_by_touch ? TAB_DRAG_START_DISTANCE_FOR_TOUCH : TAB_DRAG_START_DISTANCE)) {
+            start_tab_drag(pressed_tab_index, event->pos());
             event->accept();
             return;
         }
@@ -2532,12 +2535,12 @@ QPixmap TabBar::render_tab_drag_pixmap(int index) const
     return lifted;
 }
 
-void TabBar::start_tab_drag(int index)
+void TabBar::start_tab_drag(int index, QPoint position)
 {
     if (!m_tab_widget || !m_tab_widget->tab(index))
         return;
 
-    start_strip_drag(index);
+    start_strip_drag(index, position);
 }
 
 // The tab comes loose from its strip and follows the pointer freely, until it is dropped on a tab strip or, anywhere
@@ -2622,7 +2625,7 @@ QPoint TabBar::tab_drag_hot_spot() const
     return m_position_in_selected_tab_while_dragging - m_tab_drag_card_offset + QPoint(TAB_DRAG_IMAGE_MARGIN, TAB_DRAG_IMAGE_MARGIN);
 }
 
-void TabBar::start_strip_drag(int index)
+void TabBar::start_strip_drag(int index, QPoint position)
 {
     // NB: The card is drawn once, before the tab is dragged, since the strip leaves a gap where the dragged tab is, and
     //     the other tabs move about it from then on. It shows the tab fully selected, even if the drag started while
@@ -2654,7 +2657,8 @@ void TabBar::start_strip_drag(int index)
 
     update_tab_button_geometry();
     update();
-    update_strip_drag(mapFromGlobal(QCursor::pos()));
+    // NB: A finger does not move the cursor, so the cursor's position says nothing about where the tab is dragged.
+    update_strip_drag(position);
 }
 
 void TabBar::update_strip_drag(QPoint position)
@@ -2666,7 +2670,9 @@ void TabBar::update_strip_drag(QPoint position)
         return;
     }
 
-    if (!m_tab_widget->tab_drop_area_contains(*this, position)) {
+    // NB: A finger only sorts the tabs: a drag out of the window follows the cursor, which a finger does not move. "Move
+    //     to New Window" in the tab's menu is there for touch.
+    if (!m_drag_is_by_touch && !m_tab_widget->tab_drop_area_contains(*this, position)) {
         auto card = m_tab_drag_pixmap;
         end_strip_drag();
         if (compositor_moves_dragged_windows())

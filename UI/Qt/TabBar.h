@@ -195,9 +195,9 @@ private:
     QPixmap render_tab_drag_pixmap(int index) const;
     void toggle_window_maximized();
     bool start_window_move();
-    void start_tab_drag(int index);
+    void start_tab_drag(int index, QPoint position);
     QPoint tab_drag_hot_spot() const;
-    void start_strip_drag(int index);
+    void start_strip_drag(int index, QPoint position);
     void update_strip_drag(QPoint position);
     void end_strip_drag();
     void drag_tab_loose(Tab&, QPixmap card);
@@ -318,6 +318,7 @@ private:
     QPointer<Tab> m_pressed_tab;
     QPoint m_position_in_selected_tab_while_dragging;
     QPoint m_drag_start_position;
+    bool m_drag_is_by_touch { false };
     // NB: A tab is dragged within its strip without a drag and drop session. It is drawn as a card that slides along the
     //     strip, until it is pulled out of the strip.
     QWidget* m_strip_drag_card { nullptr };
