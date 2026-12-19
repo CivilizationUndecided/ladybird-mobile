@@ -1400,6 +1400,11 @@ public:
         as<Document>(*document).obtain_supported_color_schemes();
     }
 
+    static void viewport_meta_did_change(Node* document)
+    {
+        as<Document>(*document).viewport_meta_did_change();
+    }
+
     // https://html.spec.whatwg.org/multipage/semantics.html#meta-referrer
     static void set_referrer_policy_from_meta_content(Node* document, size_t raw_content)
     {
@@ -2218,6 +2223,7 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
         .note_element_assigned_slot_changed = RustDOMHooks::note_element_assigned_slot_changed,
         .obtain_theme_color = RustDOMHooks::obtain_theme_color,
         .obtain_supported_color_schemes = RustDOMHooks::obtain_supported_color_schemes,
+        .viewport_meta_did_change = RustDOMHooks::viewport_meta_did_change,
         .set_referrer_policy_from_meta_content = RustDOMHooks::set_referrer_policy_from_meta_content,
         .enforce_meta_content_security_policy = RustDOMHooks::enforce_meta_content_security_policy,
         .navigable_container = RustDOMHooks::navigable_container,

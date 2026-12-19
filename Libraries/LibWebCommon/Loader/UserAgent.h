@@ -86,6 +86,7 @@ namespace Web {
 #endif
 
 constexpr auto default_user_agent = "Mozilla/5.0 (" UA_PLATFORM_STRING ") " ENGINE_NAME "/" BROWSER_VERSION " " SAD_COMPATIBILITY_HACK ""sv;
+constexpr auto default_mobile_user_agent = "Mozilla/5.0 (Linux; Android 10; K) " ENGINE_NAME "/" BROWSER_VERSION " AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"sv;
 // https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-platform
 // "Must return either the empty string or a string representing the platform on which the browser is executing, e.g.
 // "MacIntel", "Win32", "Linux x86_64", "Linux armv81"."

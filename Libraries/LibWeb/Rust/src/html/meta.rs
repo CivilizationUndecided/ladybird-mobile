@@ -32,6 +32,8 @@ enum MetadataName {
     ThemeColor,
     ColorScheme,
     Referrer,
+    // NB: Not a standard metadata name. https://drafts.csswg.org/css-viewport/#viewport-meta
+    Viewport,
 }
 
 impl MetadataName {
@@ -42,6 +44,8 @@ impl MetadataName {
             Some(Self::ColorScheme)
         } else if name.eq_ignore_ascii_case("referrer") {
             Some(Self::Referrer)
+        } else if name.eq_ignore_ascii_case("viewport") {
+            Some(Self::Viewport)
         } else {
             None
         }
@@ -93,12 +97,14 @@ fn update_metadata(main_thread: &mut MainThread<'_>, element: NodeRef, old_name:
         // 2. If element does not have a name attribute whose value is an ASCII case-insensitive match for "referrer",
         //    then return.
         Some(MetadataName::Referrer) => update_referrer_policy(main_thread, element),
+        Some(MetadataName::Viewport) => hooks::viewport_meta_did_change(main_thread, element.document()),
         None => {}
     }
 
     match old_name.and_then(|old_name| MetadataName::from_units(old_name.units())) {
         Some(MetadataName::ThemeColor) => hooks::obtain_theme_color(main_thread, element.document()),
         Some(MetadataName::ColorScheme) => hooks::obtain_supported_color_schemes(main_thread, element.document()),
+        Some(MetadataName::Viewport) => hooks::viewport_meta_did_change(main_thread, element.document()),
         // NOTE: For historical reasons, unlike other standard metadata names, the processing model for referrer is not
         //       responsive to element removals, and does not use tree order. Only the most-recently-inserted or
         //       most-recently-modified meta element in this state has an effect.

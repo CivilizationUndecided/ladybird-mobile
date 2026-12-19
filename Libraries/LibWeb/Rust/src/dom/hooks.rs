@@ -423,6 +423,8 @@ pub struct ElementStepHooks {
     pub obtain_theme_color: extern "C" fn(document: RawNodeRef),
     /// See [`obtain_supported_color_schemes`].
     pub obtain_supported_color_schemes: extern "C" fn(document: RawNodeRef),
+    /// See [`viewport_meta_did_change`].
+    pub viewport_meta_did_change: extern "C" fn(document: RawNodeRef),
     /// See [`set_referrer_policy_from_meta_content`].
     pub set_referrer_policy_from_meta_content: unsafe extern "C" fn(document: RawNodeRef, content: usize),
     /// See [`enforce_meta_content_security_policy`].
@@ -2571,6 +2573,16 @@ pub(crate) fn obtain_theme_color(main_thread: &mut MainThread<'_>, document: Nod
 #[inline]
 pub(crate) fn obtain_supported_color_schemes(main_thread: &mut MainThread<'_>, document: NodeRef) {
     (hooks(main_thread).element_steps.obtain_supported_color_schemes)(document);
+}
+
+/// Tells the page that a meta element named viewport of `document` came, went or changed, for the phone UI, which lays
+/// pages out as their viewport meta asks.
+/// https://drafts.csswg.org/css-viewport/#viewport-meta
+///
+/// Allocates. Runs no script, and leaves the tree as it is.
+#[inline]
+pub(crate) fn viewport_meta_did_change(main_thread: &mut MainThread<'_>, document: NodeRef) {
+    (hooks(main_thread).element_steps.viewport_meta_did_change)(document);
 }
 
 /// Steps 4 to 6 of updating the referrer policy of `document` from the content attribute of a meta element named

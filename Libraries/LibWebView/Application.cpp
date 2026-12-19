@@ -4416,11 +4416,19 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
     return promise.release_nonnull();
 }
 
+// Sites that tell phones from computers by the User-Agent look for "Android" and "Mobile".
+static StringView default_user_agent_for_this_device()
+{
+    if (Core::Environment::get("LADYBIRD_MOBILE"sv) == "1"sv)
+        return Web::default_mobile_user_agent;
+    return Web::default_user_agent;
+}
+
 void Application::initialize_page_options()
 {
     m_user_agent_string = MUST(String::from_utf8(m_web_content_options.user_agent_preset.has_value()
             ? *WebView::user_agents.get(*m_web_content_options.user_agent_preset)
-            : Web::default_user_agent));
+            : default_user_agent_for_this_device()));
     update_ui_process_loader_config();
     m_scripting_enabled = m_browser_options.disable_scripting == DisableScripting::No;
     m_blocks_pop_ups = m_browser_options.allow_popups == AllowPopups::No;

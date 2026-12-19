@@ -19,6 +19,12 @@ pub struct FfiViewportSize {
     pub height: f64,
 }
 
+/// Whether the browser runs on a phone, whose main pointer is a finger, which LADYBIRD_MOBILE=1 says.
+fn is_mobile() -> bool {
+    static IS_MOBILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS_MOBILE.get_or_init(|| std::env::var_os("LADYBIRD_MOBILE").is_some_and(|value| value == "1"))
+}
+
 /// What the media features of a window read from it and from its page, which C++ gathers.
 #[derive(Clone, Copy)]
 #[cfg_attr(any(test, feature = "test-support"), derive(Default))]
@@ -79,8 +85,12 @@ pub(super) fn query_media_feature(environment: &MediaFeatureEnvironment, id: usi
 
     // https://www.w3.org/TR/mediaqueries-5/#media-descriptor-table
     Some(match id {
-        media_feature_id::ANY_HOVER => ResolvedFeatureValue::Ident(keyword::HOVER),
-        media_feature_id::ANY_POINTER => ResolvedFeatureValue::Ident(keyword::FINE),
+        media_feature_id::ANY_HOVER => {
+            ResolvedFeatureValue::Ident(if is_mobile() { keyword::NONE } else { keyword::HOVER })
+        }
+        media_feature_id::ANY_POINTER => {
+            ResolvedFeatureValue::Ident(if is_mobile() { keyword::COARSE } else { keyword::FINE })
+        }
         media_feature_id::ASPECT_RATIO => ResolvedFeatureValue::Ratio {
             numerator: f64::from(environment.inner_width),
             denominator: f64::from(environment.inner_height),
@@ -102,7 +112,9 @@ pub(super) fn query_media_feature(environment: &MediaFeatureEnvironment, id: usi
         media_feature_id::GRID => ResolvedFeatureValue::Integer(0),
         media_feature_id::HEIGHT => length_from_integer(environment.inner_height),
         media_feature_id::HORIZONTAL_VIEWPORT_SEGMENTS => ResolvedFeatureValue::Integer(1),
-        media_feature_id::HOVER => ResolvedFeatureValue::Ident(keyword::HOVER),
+        media_feature_id::HOVER => {
+            ResolvedFeatureValue::Ident(if is_mobile() { keyword::NONE } else { keyword::HOVER })
+        }
         media_feature_id::INVERTED_COLORS => ResolvedFeatureValue::Ident(keyword::NONE),
         media_feature_id::MONOCHROME => ResolvedFeatureValue::Integer(0),
         media_feature_id::NAV_CONTROLS => ResolvedFeatureValue::Ident(keyword::BACK),
@@ -115,7 +127,9 @@ pub(super) fn query_media_feature(environment: &MediaFeatureEnvironment, id: usi
         }
         media_feature_id::OVERFLOW_BLOCK => ResolvedFeatureValue::Ident(keyword::SCROLL),
         media_feature_id::OVERFLOW_INLINE => ResolvedFeatureValue::Ident(keyword::SCROLL),
-        media_feature_id::POINTER => ResolvedFeatureValue::Ident(keyword::FINE),
+        media_feature_id::POINTER => {
+            ResolvedFeatureValue::Ident(if is_mobile() { keyword::COARSE } else { keyword::FINE })
+        }
         // https://github.com/w3c/csswg-drafts/issues/7213
         // An SVG used as an image answers with the used `color-scheme` of the element referencing
         // it rather than with the page's preference, and the same image can be referenced twice on
