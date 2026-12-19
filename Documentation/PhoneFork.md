@@ -4,8 +4,8 @@ This is a fork of [Ladybird](https://github.com/LadybirdBrowser/ladybird) that m
 with a touch screen. It is made for, and tested on, a Motorola ThinkPhone running Arch Linux ARM and Plasma Mobile. It is
 not an official Ladybird build: please report problems with it here, not upstream.
 
-The changes below are a few commits on top of Ladybird's `master` branch, as of commit `d685ae43ac` (December 19, 2026),
-which is 2208 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
+The changes below are a few commits on top of Ladybird's `master` branch, as of commit `e48488108f` (December 19, 2026),
+which is 2252 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
 the earlier version, with an interface of its own.
 
 ## What it adds
@@ -27,7 +27,8 @@ the earlier version, with an interface of its own.
 - **Pages load faster**: while a page loads, the browser asks Linux for fast cores at high clocks
   (`Libraries/LibWebView/LoadBoost.cpp`), for 6 seconds at most. This needs a kernel with `CONFIG_UCLAMP_TASK`.
   `LADYBIRD_LOAD_BOOST=0` in the environment turns it off.
-- **The interface**: taller menu rows, lists that scroll by touch, and no window buttons in a maximized window.
+- **The interface**: taller menu rows, lists that scroll by touch, no feedback button in the toolbar (the
+  settings can show it), and no window buttons in a maximized window.
 
 On a monitor plugged into the phone, Ladybird is the desktop browser instead: the phone layout, the mobile User-Agent, the
 coarse pointer, the fading and thicker scrollbars and the changes to the interface all go away, and come back when the
