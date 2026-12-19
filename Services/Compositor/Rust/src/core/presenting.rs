@@ -670,6 +670,11 @@ impl CompositorCore {
     }
 
     fn deliver_rendered_frame(&self, mut delivery: Delivery, now: MonotonicTime) {
+        // LADYBIRD_FRAME_TIMING=1 logs when each frame is done, which tells how smooth a scroll or a zoom is.
+        static LOGS_FRAME_TIMES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *LOGS_FRAME_TIMES.get_or_init(|| std::env::var_os("LADYBIRD_FRAME_TIMING").is_some()) {
+            ak::dbgln!("frame-done");
+        }
         let context_id = delivery.context_id;
         let (Some(context), Some(presenting)) = (self.context_if_present(context_id), self.presenting_of(context_id))
         else {

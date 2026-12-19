@@ -20,7 +20,8 @@ impl ContextState {
         // NB: A step with nothing to zoom, as at a limit of the scale, is the compositor's all the same: the main thread,
         //     whose scale may lag behind, must not zoom for it.
         let scale = 1.0 + event.scale_delta;
-        if scale == 1.0 {
+        let pans = event.pan_x != 0.0 || event.pan_y != 0.0;
+        if scale == 1.0 && !pans {
             return ContextUpdateResult {
                 accepted: true,
                 ..Default::default()
@@ -33,7 +34,7 @@ impl ContextState {
         }
         let new_scale = clamp(old_scale as f64 * scale, 1.0, 5.0);
         let applied_scale = (new_scale / old_scale as f64) as f32;
-        if applied_scale == 1.0 {
+        if applied_scale == 1.0 && (!pans || new_scale == 1.0) {
             return ContextUpdateResult {
                 accepted: true,
                 ..Default::default()
@@ -47,6 +48,8 @@ impl ContextState {
             .multiplied(scale_matrix(applied_scale, applied_scale, 1.0))
             .multiplied(translation_matrix(-position.x, -position.y, 0.0));
         transform.matrix = gesture_transform.multiplied(transform.matrix);
+        transform.matrix.elements[0][3] += event.pan_x as f32;
+        transform.matrix.elements[1][3] += event.pan_y as f32;
         clamp_visual_viewport_transform_to_viewport(&mut transform, self.async_scrolling_viewport_rect);
         self.move_visual_viewport(
             self.async_scroll_tree.document_id(),

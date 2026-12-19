@@ -212,6 +212,9 @@ struct WEBCOMMON_API PinchEvent {
     Web::DevicePixelPoint position;
     Web::UIEvents::KeyModifier modifiers { Web::UIEvents::KeyModifier::Mod_None };
     double scale_delta;
+    // How far the fingers moved together since the last step, in device pixels, which the zoomed page follows.
+    double pan_x { 0 };
+    double pan_y { 0 };
     bool async_zoom_performed_default_action { false };
     // The page dispatched the pinch's ctrl+wheel event and did not cancel it, which leaves only the zoom of the page's
     // visual viewport to do.

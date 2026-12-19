@@ -103,7 +103,11 @@ impl ContextState {
             self.host.set_timer(
                 self.context_id,
                 ContextTimer::RasterScaleOfZoomSettles,
-                ZOOM_SETTLES_AFTER,
+                if crate::context_scene::rasters_for_phone() {
+                    ZOOM_SETTLES_AFTER_ON_PHONES
+                } else {
+                    ZOOM_SETTLES_AFTER
+                },
             );
         } else {
             self.scene

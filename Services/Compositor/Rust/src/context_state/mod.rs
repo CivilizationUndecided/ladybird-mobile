@@ -485,6 +485,8 @@ const SCROLLBAR_PAGING_REPEAT_INTERVAL: Duration = Duration::from_milliseconds(5
 
 // After this long without a step of a pinch, frames raster at the scale for the zoom at rest.
 const ZOOM_SETTLES_AFTER: Duration = Duration::from_milliseconds(150);
+// Fingers rest for a moment in the middle of a pinch more often than a touchpad does, and rastering then is a hitch.
+const ZOOM_SETTLES_AFTER_ON_PHONES: Duration = Duration::from_milliseconds(350);
 
 // INTEROP: The modifier that makes a press beside the thumb page instead of jumping there or the other way around, as in
 //          Chromium and Firefox.

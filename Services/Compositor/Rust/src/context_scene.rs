@@ -105,9 +105,21 @@ pub struct RasterOfFrame {
 const SCALE_ROUNDING_OF_RASTER_TO_FRAME: f32 = 1e-4;
 const LARGEST_RASTER_SCALE: i32 = 8;
 
+/// Whether frames raster for a phone, which LADYBIRD_MOBILE=1 says: Its screen has so many pixels, on a GPU that has so
+/// little power, that rastering a page at a larger scale takes several frames, but so small ones that a raster scaled up
+/// by a half looks sharp.
+pub(crate) fn rasters_for_phone() -> bool {
+    static RASTERS_FOR_PHONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RASTERS_FOR_PHONE.get_or_init(|| {
+        std::env::var_os("LADYBIRD_MOBILE").is_some_and(|value| value == "1")
+            && std::env::var_os("LADYBIRD_OLD_PINCH").is_none()
+    })
+}
+
 /// The raster scale of frames that show the page zoomed by `zoom` at rest: the smallest power of two the zoom does not
 /// pass, so that frames scale their raster down, by at most half.
 fn raster_scale_at_rest_for(zoom: f32) -> i32 {
+    let zoom = if rasters_for_phone() { zoom / 1.5 } else { zoom };
     let mut raster_scale = 1;
     while raster_scale < LARGEST_RASTER_SCALE
         && (raster_scale as f32) < zoom * (1.0 - SCALE_ROUNDING_OF_RASTER_TO_FRAME)
@@ -133,6 +145,15 @@ fn largest_raster_scale_reached_by(zoom: f32) -> i32 {
 /// below half, the scale at rest.
 fn raster_scale_while_zooming_to(held: i32, zoom: f32) -> i32 {
     let frame_scales_held_by = zoom / held as f32;
+    // On a phone, zooming in scales up what is there until the fingers rest. Zooming out brings more of the page into
+    // view, which is rastered at a scale that covers no more pixels than the screen has.
+    if rasters_for_phone() {
+        return if frame_scales_held_by < 0.75 {
+            largest_raster_scale_reached_by(zoom)
+        } else {
+            held
+        };
+    }
     if frame_scales_held_by > 2.0 {
         largest_raster_scale_reached_by(zoom)
     } else if frame_scales_held_by < 0.5 {

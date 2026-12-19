@@ -1239,6 +1239,8 @@ void ConnectionFromClient::enqueue_pinch_event(Web::PageId page_id, Optional<Web
                 return enqueue_input_event({ page_id, move(event), {}, navigable_id });
 
             event.scale_delta = (1.0 + pinch_event->scale_delta) * (1.0 + event.scale_delta) - 1.0;
+            event.pan_x += pinch_event->pan_x;
+            event.pan_y += pinch_event->pan_y;
             auto coalesced_event_id = pinch_event->id;
             m_input_event_queue.tail().event = move(event);
             m_input_event_queue.tail().coalesced_event_ids.append(coalesced_event_id);

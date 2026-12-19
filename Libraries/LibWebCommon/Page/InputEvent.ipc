@@ -116,6 +116,8 @@ struct Web::PinchEvent {
     Web::DevicePixelPoint position;
     Web::UIEvents::KeyModifier modifiers;
     [Finite] double scale_delta;
+    [Finite] double pan_x;
+    [Finite] double pan_y;
     bool async_zoom_performed_default_action;
     bool wheel_event_was_dispatched;
     bool continues_gesture;
