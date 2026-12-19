@@ -458,6 +458,7 @@ build_rust_binary(
     OUTPUT_PATH_VAR UA_STYLESHEET_COMPILER_BINARY
     # The host provides only the C++ symbols needed for parsing the user agent sheets.
     WITHOUT_UNREACHED_CXX_SYMBOLS
+    RUNS_DURING_BUILD
 )
 set(PREPARSED_UA_STYLESHEETS_RS "${CMAKE_CURRENT_BINARY_DIR}/CSS/PreparsedUserAgentStyleSheets.rs")
 add_custom_command(

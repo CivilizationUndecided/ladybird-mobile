@@ -16,10 +16,16 @@ if (NOT RUSTC_WRAPPER)
     endif()
 endif()
 
-if (NOT DEFINED CACHE{RUST_TARGET_TRIPLE})
+# The target triple of the computer that builds.
+function(rust_host_triple result_var)
     execute_process(COMMAND "${RUST_RUSTC}" -vV OUTPUT_VARIABLE rustc_verbose)
     string(REGEX MATCH "host: ([^\n]+)" _ "${rustc_verbose}")
     string(STRIP "${CMAKE_MATCH_1}" host_triple)
+    set(${result_var} "${host_triple}" PARENT_SCOPE)
+endfunction()
+
+if (NOT DEFINED CACHE{RUST_TARGET_TRIPLE})
+    rust_host_triple(host_triple)
     set(RUST_TARGET_TRIPLE "${host_triple}" CACHE INTERNAL "Rust target triple")
 endif()
 

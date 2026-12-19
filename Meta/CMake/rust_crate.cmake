@@ -454,7 +454,7 @@ function(generate_rust_ffi_headers)
 endfunction()
 
 # build_rust_binary(MANIFEST_PATH path/to/Cargo.toml CRATE_NAME name BINARY_NAME name OUTPUT_PATH_VAR var
-#                   [IMPORT_LIBRARIES target...] [WITHOUT_UNREACHED_CXX_SYMBOLS])
+#                   [IMPORT_LIBRARIES target...] [WITHOUT_UNREACHED_CXX_SYMBOLS] [RUNS_DURING_BUILD])
 #
 # Builds a Rust binary crate target using cargo and exposes the copied binary path through OUTPUT_PATH_VAR.
 # IMPORT_LIBRARIES names the C++ libraries that the crates of the binary link by name on Windows when they are DLLs,
@@ -462,11 +462,24 @@ endfunction()
 # WITHOUT_UNREACHED_CXX_SYMBOLS is for a binary that links crates whose C++ symbols it defines only where its code
 # reaches them. The Unix linkers drop the code that names the others before they look for them, and MSVC has to be
 # told to go on without them.
+# RUNS_DURING_BUILD is for a program that the build itself runs, so it is built for this computer when cross-compiling.
 function(build_rust_binary)
-    cmake_parse_arguments(PARSE_ARGV 0 ARG "WITHOUT_UNREACHED_CXX_SYMBOLS" "MANIFEST_PATH;CRATE_NAME;BINARY_NAME;OUTPUT_NAME;OUTPUT_PATH_VAR" "FEATURES;IMPORT_LIBRARIES")
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "WITHOUT_UNREACHED_CXX_SYMBOLS;RUNS_DURING_BUILD" "MANIFEST_PATH;CRATE_NAME;BINARY_NAME;OUTPUT_NAME;OUTPUT_PATH_VAR" "FEATURES;IMPORT_LIBRARIES")
 
     if (NOT ARG_OUTPUT_NAME)
         set(ARG_OUTPUT_NAME "${ARG_BINARY_NAME}")
+    endif()
+
+    if (ARG_RUNS_DURING_BUILD AND CMAKE_CROSSCOMPILING)
+        # NB: These are variables of this function, which _rust_crate_common_setup() sees in place of the target's.
+        rust_host_triple(RUST_TARGET_TRIPLE)
+        find_program(RUST_HOST_C_COMPILER NAMES clang cc REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+        find_program(RUST_HOST_CXX_COMPILER NAMES clang++ c++ REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+        set(CMAKE_C_COMPILER "${RUST_HOST_C_COMPILER}")
+        set(CMAKE_CXX_COMPILER "${RUST_HOST_CXX_COMPILER}")
+        if (RUSTC_TARGET_CPU_FLAGS)
+            string(REPLACE "${RUSTC_TARGET_CPU_FLAGS}" "" RUSTC_TARGET_FLAGS "${RUSTC_TARGET_FLAGS}")
+        endif()
     endif()
 
     _rust_crate_common_setup(
