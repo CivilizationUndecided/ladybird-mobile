@@ -648,17 +648,22 @@ impl Navigator {
     }
 }
 
+/// Whether the browser is on a phone's own screen, which C++ says.
+static IS_ON_PHONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_html_set_is_on_phone(is_on_phone: bool) {
+    IS_ON_PHONE.store(is_on_phone, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The maximum number of simultaneous touch contacts that the device supports.
 pub(crate) fn maximum_touch_points() -> i32 {
-    // FIXME: Ask the UI process what the touch screen supports. Phones say they are one with LADYBIRD_MOBILE=1.
-    static MAXIMUM_TOUCH_POINTS: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
-    *MAXIMUM_TOUCH_POINTS.get_or_init(|| {
-        if std::env::var_os("LADYBIRD_MOBILE").is_some_and(|value| value == "1") {
-            10
-        } else {
-            0
-        }
-    })
+    // FIXME: Ask the UI process what the touch screen supports.
+    if IS_ON_PHONE.load(std::sync::atomic::Ordering::Relaxed) {
+        10
+    } else {
+        0
+    }
 }
 
 /// Makes the two strings that a script reads to tell engines apart, and that no navigator attribute covers, follow the

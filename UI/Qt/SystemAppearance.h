@@ -6,10 +6,13 @@
 
 #pragma once
 
+#include <AK/Optional.h>
 #include <AK/Platform.h>
 #include <LibWebView/Settings.h>
 
 #include <QObject>
+
+class QFileSystemWatcher;
 
 #if defined(AK_OS_LINUX)
 #    include <QHash>
@@ -37,6 +40,10 @@ public:
 
     void apply_interface_theme(WebView::ThemePreference);
     void apply_color_theme(WebView::ColorTheme);
+
+    // Takes in whether kite's desktop, on a monitor plugged into the phone, is light or dark. Called when the browser
+    // moves between the phone and the monitor; the settings file of kite is watched from then on.
+    void follow_monitor_desktop();
 
 #if defined(AK_OS_LINUX)
     static void read_cursor_settings(bool is_flatpak, QString const& platform);
@@ -71,11 +78,14 @@ private:
 #endif
 
     void update();
+    void watch_kite_settings();
+    Optional<bool> query_monitor_desktop_is_dark();
     void update_interface_appearance(bool was_dark);
     bool query_system_prefers_dark() const;
     void observe_platform_changes();
 
     bool m_prefers_dark { false };
+    QFileSystemWatcher* m_kite_settings_watcher { nullptr };
     WebView::ThemePreference m_interface_theme { WebView::ThemePreference::System };
     WebView::ColorTheme m_color_theme { WebView::ColorTheme::Neutral };
 };

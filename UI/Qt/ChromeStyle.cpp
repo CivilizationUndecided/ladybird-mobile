@@ -9,6 +9,7 @@
 #include <AK/kmalloc.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
 #include <UI/Qt/Theme.h>
@@ -2622,8 +2623,7 @@ public:
                     return { width, qMax(SELECT_DROPDOWN_ROW_HEIGHT, text_height) };
                 }
                 // A finger needs taller rows than a mouse.
-                static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
-                return { width, is_mobile ? MENU_TOUCH_ROW_HEIGHT : MENU_ROW_HEIGHT };
+                return { width, is_on_phone() ? MENU_TOUCH_ROW_HEIGHT : MENU_ROW_HEIGHT };
             }
         }
         return QProxyStyle::sizeFromContents(type, option, contents_size, widget);

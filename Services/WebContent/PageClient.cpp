@@ -808,20 +808,47 @@ bool PageClient::hosted_documents_are_hidden() const
 
 // Phone browsers lay a page out at the screen's width only when it says it suits that, with <meta name=viewport
 // content="width=device-width">. Others were made for wider screens: they are laid out 980 CSS pixels wide (or at the
-// width their viewport meta names) and scaled to fit, as if zoomed out. Turned on by LADYBIRD_MOBILE=1.
-static bool mobile_viewport_enabled()
+// width their viewport meta names) and scaled to fit, as if zoomed out. LADYBIRD_MOBILE says whether
+// this is a phone until the browser says where its windows are.
+static bool& on_phone()
 {
-    static bool const enabled = [] {
+    static bool on_phone = [] {
         auto const* value = getenv("LADYBIRD_MOBILE");
         return value && *value == '1';
     }();
-    return enabled;
+    return on_phone;
+}
+
+extern "C" void web_html_set_is_on_phone(bool);
+
+void PageClient::set_is_on_phone(bool is_on_phone)
+{
+    on_phone() = is_on_phone;
+    web_html_set_is_on_phone(is_on_phone);
+}
+
+bool PageClient::is_on_phone() const
+{
+    return on_phone();
+}
+
+void PageClient::phone_mode_did_change()
+{
+    if (m_was_on_phone == on_phone())
+        return;
+    m_was_on_phone = on_phone();
+
+    // The layout width, the size of the scrollbars and the media features of the pointer all depend on it.
+    update_viewport_fit_scale();
+    if (page().has_local_traversable())
+        page().local_traversable()->set_viewport_size(page().device_to_css_size(m_viewport_size), Web::InvalidateDisplayList::PaintCommandsAndHitTestList);
+    page().invalidate_style_for_preference_change();
 }
 
 double PageClient::compute_viewport_fit_scale() const
 {
     static constexpr double default_layout_width = 980;
-    if (!mobile_viewport_enabled() || !page().has_local_traversable() || m_viewport_size.width() <= 0)
+    if (!is_on_phone() || !page().has_local_traversable() || m_viewport_size.width() <= 0)
         return 1.0;
     auto document = page().local_traversable()->active_document();
     if (!document)

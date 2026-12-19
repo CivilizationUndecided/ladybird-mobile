@@ -45,6 +45,7 @@
 #include <UI/Qt/BackgroundTabLoader.h>
 #include <UI/Qt/BookmarksPage.h>
 #include <UI/Qt/HubConnection.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(AK_OS_MACOS)
 #    include <AK/AtomicRefCounted.h>
@@ -389,8 +390,7 @@ public:
         install_appkit_first_responder_repair();
 #endif
         installEventFilter(&m_plain_text_event_filter);
-        if (qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1"))
-            installEventFilter(&m_touch_scrolling_installer);
+        installEventFilter(&m_touch_scrolling_installer);
 #if defined(AK_OS_WINDOWS)
         installNativeEventFilter(&m_dispatcher_event_filter);
         installNativeEventFilter(&m_accessibility_request_event_filter);
@@ -608,6 +608,12 @@ ErrorOr<ByteString> Application::hub_executable_path()
     return Error::from_string_literal("Unable to find the Hub");
 }
 
+void Application::phone_mode_changed()
+{
+    if (auto* hub = HubConnection::the_if_connected())
+        hub->async_ui_info_changed(current_ui_info());
+}
+
 Hub::UIInfo Application::current_ui_info() const
 {
     Hub::UIInfo info;
@@ -640,6 +646,7 @@ Hub::UIInfo Application::current_ui_info() const
     info.scrolls_elastically = platform_scrolls_elastically();
     info.scrollbar_track_press_jumps = platform_scrollbar_track_press_jumps();
     info.scrollbars_always_shown = platform_scrollbars_always_shown();
+    info.is_on_phone = is_on_phone();
     info.prefers_reduced_motion = platform_prefers_reduced_motion();
     info.prefers_more_contrast = platform_prefers_more_contrast();
     info.preferred_languages = platform_preferred_languages();
@@ -1367,7 +1374,8 @@ bool Application::platform_scrollbars_always_shown() const
 #if defined(AK_OS_MACOS)
     return scrollbars_always_shown();
 #else
-    return false;
+    // On a phone, scrollbars cover the page, so they show while it scrolls and then fade out.
+    return !is_on_phone();
 #endif
 }
 

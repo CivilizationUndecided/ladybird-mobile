@@ -76,6 +76,11 @@ bool has_increased_contrast();
 void set_desktop_prefers_dark(Optional<bool>);
 Optional<bool> desktop_prefers_dark();
 
+// Whether the desktop on the monitor plugged into the phone is dark. Empty when the windows are not on it. The chrome
+// then follows it rather than Qt, and has the desktop's own dark colors instead of those of the color theme.
+void set_monitor_desktop_is_dark(Optional<bool>);
+Optional<bool> monitor_desktop_is_dark();
+
 // The interface theme decides the appearance, as Qt's color scheme only follows it where the platform theme honors the
 // request.
 void set_interface_theme(WebView::ThemePreference);

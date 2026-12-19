@@ -4417,18 +4417,17 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
 }
 
 // Sites that tell phones from computers by the User-Agent look for "Android" and "Mobile".
-static StringView default_user_agent_for_this_device()
+static StringView default_user_agent(bool is_on_phone)
 {
-    if (Core::Environment::get("LADYBIRD_MOBILE"sv) == "1"sv)
-        return Web::default_mobile_user_agent;
-    return Web::default_user_agent;
+    return is_on_phone ? Web::default_mobile_user_agent : Web::default_user_agent;
 }
 
 void Application::initialize_page_options()
 {
+    m_is_on_phone = Core::Environment::get("LADYBIRD_MOBILE"sv) == "1"sv;
     m_user_agent_string = MUST(String::from_utf8(m_web_content_options.user_agent_preset.has_value()
             ? *WebView::user_agents.get(*m_web_content_options.user_agent_preset)
-            : default_user_agent_for_this_device()));
+            : default_user_agent(m_is_on_phone)));
     update_ui_process_loader_config();
     m_scripting_enabled = m_browser_options.disable_scripting == DisableScripting::No;
     m_blocks_pop_ups = m_browser_options.allow_popups == AllowPopups::No;
@@ -4508,6 +4507,22 @@ void Application::set_navigator_compatibility_mode(Web::NavigatorCompatibilityMo
     });
 }
 
+void Application::set_is_on_phone(bool is_on_phone)
+{
+    if (m_is_on_phone == is_on_phone)
+        return;
+
+    // NB: A User-Agent that the user chose stays.
+    auto has_default_user_agent = m_user_agent_string == default_user_agent(m_is_on_phone);
+    m_is_on_phone = is_on_phone;
+    ViewImplementation::for_each_view([&](ViewImplementation& view) {
+        view.debug_request("phone"sv, is_on_phone ? "on"sv : "off"sv);
+        return IterationDecision::Continue;
+    });
+    if (has_default_user_agent)
+        set_user_agent_string(MUST(String::from_utf8(default_user_agent(is_on_phone))));
+}
+
 static void send_debug_switch_to_every_view(StringView request, bool on)
 {
     ViewImplementation::for_each_view([&](ViewImplementation& view) {
@@ -4568,6 +4583,7 @@ void Application::apply_view_options(Badge<ViewImplementation>, ViewImplementati
     page.async_debug_request("scripting"sv, m_scripting_enabled ? "on"sv : "off"sv);
     page.async_debug_request("block-pop-ups"sv, m_blocks_pop_ups ? "on"sv : "off"sv);
     page.async_debug_request("spoof-user-agent"sv, m_user_agent_string);
+    page.async_debug_request("phone"sv, m_is_on_phone ? "on"sv : "off"sv);
     page.async_debug_request("navigator-compatibility-mode"sv, navigator_compatibility_mode_to_string(m_navigator_compatibility_mode));
 }
 

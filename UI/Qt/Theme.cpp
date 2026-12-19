@@ -19,6 +19,7 @@ namespace Ladybird::Theme {
 
 static WebView::ThemePreference s_interface_theme { WebView::ThemePreference::System };
 static Optional<bool> s_desktop_prefers_dark;
+static Optional<bool> s_monitor_desktop_is_dark;
 
 void set_interface_theme(WebView::ThemePreference theme)
 {
@@ -33,6 +34,16 @@ void set_desktop_prefers_dark(Optional<bool> prefers_dark)
 Optional<bool> desktop_prefers_dark()
 {
     return s_desktop_prefers_dark;
+}
+
+void set_monitor_desktop_is_dark(Optional<bool> is_dark)
+{
+    s_monitor_desktop_is_dark = is_dark;
+}
+
+Optional<bool> monitor_desktop_is_dark()
+{
+    return s_monitor_desktop_is_dark;
 }
 
 bool is_dark()
@@ -50,6 +61,8 @@ bool is_dark()
 
 bool system_is_dark(Qt::ColorScheme color_scheme)
 {
+    if (s_monitor_desktop_is_dark.has_value())
+        return *s_monitor_desktop_is_dark;
     if (s_desktop_prefers_dark.has_value())
         return *s_desktop_prefers_dark;
     if (color_scheme != Qt::ColorScheme::Unknown)
@@ -112,6 +125,29 @@ static ChromeColors const dark_chrome {
     .warning_fill = rgb(0x4f3416),
     .warning_ink = rgb(0xffc46e),
     .frame = rgba(255, 255, 255, 0.10),
+    .field_edge = Qt::transparent,
+    .active_tab_edge = Qt::transparent,
+};
+
+// The colors of kite's dark desktop, so that the browser matches the windows around it.
+static ChromeColors const dark_desktop_chrome {
+    .strip = rgb(0x1f1f1f),
+    .toolbar = rgb(0x2b2b2b),
+    .sidebar = rgb(0x2b2b2b),
+    .field = rgb(0x1f1f1f),
+    .field_focused = rgb(0x1f1f1f),
+    .text = rgb(0xffffff),
+    .muted = rgb(0xa8a8a8),
+    .icon = rgb(0xffffff),
+    .disabled = rgb(0x6a6a6a),
+    .hover = rgb(0x333333),
+    .strip_hover = rgb(0x333333),
+    .separator = rgb(0x5a5a5a),
+    .divider = rgb(0x5a5a5a),
+    .warning = rgb(0xf2a33a),
+    .warning_fill = rgb(0x4f3416),
+    .warning_ink = rgb(0xffc46e),
+    .frame = rgb(0x5a5a5a),
     .field_edge = Qt::transparent,
     .active_tab_edge = Qt::transparent,
 };
@@ -214,6 +250,25 @@ static PanelColors const dark_panel {
     .pressed = rgba(255, 255, 255, 0.14),
     .page = rgb(0x1c1c1e),
     .edge = rgba(255, 255, 255, 0.12),
+    .link = rgb(0x6aa8ff),
+    .warning = rgb(0xf2a33a),
+    .badge_background = rgba(150, 110, 255, 0.22),
+    .badge_text = rgb(0xc9b5ff),
+    .information = rgba(10, 122, 255, 0.22),
+};
+
+static PanelColors const dark_desktop_panel {
+    .surface = rgb(0x2b2b2b),
+    .text = rgb(0xffffff),
+    .body = rgb(0xffffff),
+    .muted = rgb(0xa8a8a8),
+    .shortcut = rgb(0xa8a8a8),
+    .separator = rgb(0x5a5a5a),
+    .separator_soft = rgb(0x333333),
+    .control = rgb(0x333333),
+    .pressed = rgb(0x404040),
+    .page = rgb(0x1f1f1f),
+    .edge = rgb(0x5a5a5a),
     .link = rgb(0x6aa8ff),
     .warning = rgb(0xf2a33a),
     .badge_background = rgba(150, 110, 255, 0.22),
@@ -379,7 +434,9 @@ ChromeColors const& chrome()
 {
     if (has_increased_contrast())
         return is_dark() ? dark_increased_contrast_chrome : light_increased_contrast_chrome;
-    return is_dark() ? s_dark_chrome : s_light_chrome;
+    if (is_dark())
+        return s_monitor_desktop_is_dark == true ? dark_desktop_chrome : s_dark_chrome;
+    return s_light_chrome;
 }
 
 static constexpr auto PRIVATE_WINDOW_PROPERTY = "ladybirdPrivateWindow";
@@ -447,7 +504,9 @@ QPalette interface_palette(QPalette palette)
 
 PanelColors const& panel()
 {
-    return is_dark() ? s_dark_panel : s_light_panel;
+    if (is_dark())
+        return s_monitor_desktop_is_dark == true ? dark_desktop_panel : s_dark_panel;
+    return s_light_panel;
 }
 
 PanelColors const& panel(QPalette const& palette)

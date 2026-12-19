@@ -143,6 +143,8 @@ class BrowserWindow
 public:
     AK_ALLOC_WITH_KMALLOC;
 
+    void phone_mode_changed() { update_menu_bar_visibility(); }
+
     enum class IsPopupWindow {
         No,
         Yes,

@@ -1581,6 +1581,12 @@ void ConnectionFromClient::debug_request(Web::PageId page_id, ByteString request
         return;
     }
 
+    if (request == "phone") {
+        PageClient::set_is_on_phone(argument == "on");
+        page->phone_mode_did_change();
+        return;
+    }
+
     if (request == "scripting") {
         page->page().set_is_scripting_enabled(argument == "on");
         page->page().invalidate_style_for_preference_change();

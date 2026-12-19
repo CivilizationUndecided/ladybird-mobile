@@ -87,6 +87,7 @@ add_library(ladybird_impl STATIC
     WaylandPointerLock.cpp
     WebCompatReportReview.cpp
     WebContentView.cpp
+    PhoneMode.cpp
     TouchGestures.cpp
     WheelInput.cpp
     WebUIPage.cpp

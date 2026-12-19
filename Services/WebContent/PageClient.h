@@ -94,6 +94,8 @@ public:
     virtual double maximum_frames_per_second() const override { return m_maximum_frames_per_second; }
     void set_preferred_color_scheme(Web::CSS::PreferredColorScheme);
     void set_screen_shows_high_dynamic_range(bool);
+    static void set_is_on_phone(bool);
+    void phone_mode_did_change();
     void set_preferred_contrast(Web::CSS::PreferredContrast);
     void set_preferred_motion(Web::CSS::PreferredMotion);
     virtual void set_has_focus(bool) override;
@@ -237,6 +239,7 @@ private:
     }
     virtual size_t screen_count() const override { return m_all_screen_rects.size(); }
     virtual Web::CSS::PreferredColorScheme preferred_color_scheme() const override { return m_preferred_color_scheme; }
+    virtual bool is_on_phone() const override;
     virtual bool screen_shows_high_dynamic_range() const override { return m_screen_shows_high_dynamic_range; }
     virtual Web::CSS::PreferredContrast preferred_contrast() const override { return m_preferred_contrast; }
     virtual Web::CSS::PreferredMotion preferred_motion() const override { return m_preferred_motion; }
@@ -455,6 +458,7 @@ private:
     Optional<double> m_pending_browser_zoom;
     double m_zoom_level { 1.0 };
     double m_viewport_fit_scale { 1.0 };
+    Optional<bool> m_was_on_phone;
     double m_maximum_frames_per_second { 60.0 };
     bool m_frame_rate_capped { false };
     IPC::ReplyScope m_requests;

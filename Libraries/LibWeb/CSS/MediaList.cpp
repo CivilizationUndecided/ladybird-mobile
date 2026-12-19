@@ -50,6 +50,7 @@ static Parser::ValueParserFFI::MediaFeatureEnvironment media_feature_environment
         .preferred_contrast = preferred_contrast,
         .prefers_reduced_motion = page.preferred_motion() == PreferredMotion::Reduce,
         .device_pixel_ratio = window.device_pixel_ratio(),
+        .main_pointer_is_finger = page.client().is_on_phone(),
         .scripting_is_enabled = document.is_scripting_enabled(),
     };
 }
@@ -79,6 +80,7 @@ MediaEnvironmentSnapshot MediaEnvironmentSnapshot::of_a_page_with_scripting()
         .preferred_contrast = Parser::ValueParserFFI::PREFERRED_CONTRAST_NO_PREFERENCE,
         .prefers_reduced_motion = false,
         .device_pixel_ratio = 1,
+        .main_pointer_is_finger = false,
         .scripting_is_enabled = true,
     };
     return snapshot;

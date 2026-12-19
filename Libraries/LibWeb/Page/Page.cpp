@@ -519,7 +519,7 @@ DevicePixelRect Page::enclosing_device_rect(CSSPixelRect rect) const
 
 ChromeMetrics Page::chrome_metrics() const
 {
-    return ChromeMetrics { m_client->zoom_level() };
+    return ChromeMetrics { m_client->zoom_level(), m_client->is_on_phone() };
 }
 
 // https://w3c.github.io/pointerlock/#dfn-pointer-lock-state

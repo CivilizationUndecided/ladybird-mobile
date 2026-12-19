@@ -8,12 +8,18 @@
 #include <AK/Platform.h>
 #include <AK/kmalloc.h>
 #include <LibCore/Environment.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/SystemAppearance.h>
 #include <UI/Qt/Theme.h>
 
 #include <QAccessibilityHints>
 #include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFont>
+#include <QStandardPaths>
 #include <QStyleHints>
 #include <QWidget>
 
@@ -61,6 +67,7 @@ SystemAppearance::SystemAppearance()
 #if defined(AK_OS_LINUX)
     read_cursor_settings(FileSystem::exists("/.flatpak-info"sv), QGuiApplication::platformName());
 #endif
+    Theme::set_monitor_desktop_is_dark(query_monitor_desktop_is_dark());
     m_prefers_dark = query_system_prefers_dark();
 
     QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
@@ -77,6 +84,68 @@ SystemAppearance::SystemAppearance()
     // Pages that follow the system's contrast preference learn of the change too.
     QObject::connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged, this, &SystemAppearance::contrast_changed);
     observe_platform_changes();
+}
+
+static QString kite_settings_path()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/kite/settings.conf");
+}
+
+// The file has a "key = value" on each line. Without the key, the desktop is light.
+static bool kite_desktop_is_dark()
+{
+    QFile file(kite_settings_path());
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    bool is_dark = false;
+    for (auto const& line : file.readAll().split('\n')) {
+        auto separator = line.indexOf('=');
+        if (separator >= 0 && line.left(separator).trimmed() == "desktop_theme")
+            is_dark = line.mid(separator + 1).trimmed() == "dark";
+    }
+    return is_dark;
+}
+
+void SystemAppearance::watch_kite_settings()
+{
+    auto path = kite_settings_path();
+    if (!m_kite_settings_watcher) {
+        m_kite_settings_watcher = new QFileSystemWatcher(this);
+        QObject::connect(m_kite_settings_watcher, &QFileSystemWatcher::fileChanged, this, &SystemAppearance::follow_monitor_desktop);
+        QObject::connect(m_kite_settings_watcher, &QFileSystemWatcher::directoryChanged, this, &SystemAppearance::follow_monitor_desktop);
+    }
+    // NB: The folder tells of a file that was replaced, and the file of one that was written to. A watch on a file ends
+    //     when the file is replaced, so the new file needs another.
+    if (auto folder = QFileInfo(path).path(); QDir(folder).exists() && !m_kite_settings_watcher->directories().contains(folder))
+        m_kite_settings_watcher->addPath(folder);
+    if (QFile::exists(path)) {
+        m_kite_settings_watcher->removePath(path);
+        m_kite_settings_watcher->addPath(path);
+    }
+}
+
+Optional<bool> SystemAppearance::query_monitor_desktop_is_dark()
+{
+    if (is_on_phone() || qEnvironmentVariable("XDG_CURRENT_DESKTOP") != QStringLiteral("kite"))
+        return {};
+    // NB: Watching comes first, so that a change while the file is read is not missed.
+    watch_kite_settings();
+    return kite_desktop_is_dark();
+}
+
+void SystemAppearance::follow_monitor_desktop()
+{
+    auto is_dark_desktop = query_monitor_desktop_is_dark();
+    if (is_dark_desktop == Theme::monitor_desktop_is_dark())
+        return;
+
+    auto was_dark = Theme::is_dark();
+    Theme::set_monitor_desktop_is_dark(is_dark_desktop);
+    update();
+    update_interface_appearance(was_dark);
+    // The dark desktop has colors of its own, even if the chrome was dark before.
+    if (was_dark && Theme::is_dark())
+        notify_widgets_of_palette_change();
 }
 
 void SystemAppearance::update()
@@ -138,6 +207,8 @@ void SystemAppearance::apply_color_theme(WebView::ColorTheme theme)
 #if !defined(AK_OS_MACOS)
 bool SystemAppearance::query_system_prefers_dark() const
 {
+    if (auto is_dark = Theme::monitor_desktop_is_dark(); is_dark.has_value())
+        return *is_dark;
     // NB: Unlike Qt's color scheme, the portal's stays the system's while the interface theme overrides Qt's.
     if (auto prefers_dark = Theme::desktop_prefers_dark(); prefers_dark.has_value())
         return *prefers_dark;

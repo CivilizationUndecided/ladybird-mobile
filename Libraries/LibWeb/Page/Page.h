@@ -770,6 +770,8 @@ public:
     virtual CSS::PreferredColorScheme preferred_color_scheme() const = 0;
     // Whether the screen the page is shown on can show colors brighter than SDR white.
     virtual bool screen_shows_high_dynamic_range() const { return false; }
+    // Whether the page is on a phone's own screen, where the main pointer is a finger.
+    virtual bool is_on_phone() const { return false; }
     virtual CSS::PreferredContrast preferred_contrast() const = 0;
     virtual CSS::PreferredMotion preferred_motion() const = 0;
     virtual size_t screen_count() const = 0;

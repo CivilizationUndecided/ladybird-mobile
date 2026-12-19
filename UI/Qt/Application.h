@@ -78,6 +78,9 @@ class Application final
 public:
     AK_ALLOC_WITH_KMALLOC;
 
+    // The browser moved between the phone's own screen and a monitor.
+    void phone_mode_changed();
+
     struct BookmarkDialogResult {
         Variant<BookmarkItem::Bookmark, BookmarkItem::Folder> data;
         Optional<String> target_folder_id;

@@ -123,7 +123,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     AK::set_rich_debug_enabled(true);
 
     // This build is for a phone: pages are laid out for its screen, and told that its main pointer is a finger. The
-    // processes of the browser read it too, so it is set before any of them starts. LADYBIRD_MOBILE=0 turns it off.
+    // processes of the browser read it too, so it is set before any of them starts. Whoever starts the browser on a
+    // monitor sets LADYBIRD_MOBILE=0. Once a window is on a screen, the browser follows that (UI/Qt/PhoneMode.h).
     TRY(Core::Environment::set("LADYBIRD_MOBILE"sv, "1"sv, Core::Environment::Overwrite::No));
 
     // Headless mode has no use for a UI, so the Hub takes over this process.

@@ -34,6 +34,7 @@
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/PageDialogs.h>
 #include <UI/Qt/PagePrompts.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/SiteSettingsPopover.h>
 #include <UI/Qt/StringUtils.h>
@@ -328,8 +329,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
 
     view().on_link_hover = [this](auto const& url) {
         // A finger does not hover, so on a phone the link of the last tap would stay over the page.
-        static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
-        if (is_mobile)
+        if (is_on_phone())
             return;
         m_hover_text = qstring_from_ak_string(url.to_byte_string());
         update_hover_label();

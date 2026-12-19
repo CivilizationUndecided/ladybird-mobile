@@ -10,6 +10,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Menu.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Theme.h>
 #include <UI/Qt/WebContentView.h>
@@ -625,8 +626,7 @@ void ActionBinding::update()
 #if !defined(AK_OS_MACOS)
 void execute_context_menu(QMenu& menu, QPoint const& global_position)
 {
-    static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
-    if (is_mobile) {
+    if (is_on_phone()) {
         for (auto* action : menu.actions())
             action->setShortcutVisibleInContextMenu(false);
     }

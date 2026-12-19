@@ -14,6 +14,7 @@
 #include <UI/Qt/ContextMenus.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Menu.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/WebContentView.h>
@@ -109,8 +110,7 @@ static void add_text_edit_actions(QMenu& menu, u64 view_id, bool is_editable, bo
         add_view_action(menu, *application.paste_and_match_style_action(), view_id, [](RemoteView& view) { view.paste(Web::Clipboard::PasteMode::PlainTextOnly); });
     }
     // Selecting a whole page takes a keyboard otherwise, which a phone has no keys of.
-    static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
-    if (is_editable || (is_mobile && has_selected_text))
+    if (is_editable || (is_on_phone() && has_selected_text))
         add_view_action(menu, *application.select_all_action(), view_id, [](RemoteView& view) { view.select_all(); });
 }
 

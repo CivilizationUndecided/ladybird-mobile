@@ -23,8 +23,12 @@ the earlier version, with an interface of its own.
 - **Zooming** holds the raster of the page while the fingers move, so it stays smooth on a screen with many pixels.
 - **The interface**: taller menu rows, lists that scroll by touch, and no window buttons in a maximized window.
 
-`LADYBIRD_MOBILE=0` in the environment turns off what is not about touch input itself. `LADYBIRD_FRAME_TIMING=1` logs
-each frame the compositor finishes.
+On a monitor plugged into the phone, Ladybird is the desktop browser instead: the phone layout, the mobile User-Agent, the
+coarse pointer, the fading and thicker scrollbars and the changes to the interface all go away, and come back when the
+windows return to the phone (`UI/Qt/PhoneMode.h`). There it is also light or dark as the desktop is, by
+`desktop_theme` in `~/.config/kite/settings.conf`, unless a theme is chosen in Ladybird's settings. Pages that are already open keep the version the site sent until they
+are reloaded. `LADYBIRD_MOBILE=0` in the environment says that the browser starts on a monitor, so that its first page is
+the desktop version too. `LADYBIRD_FRAME_TIMING=1` logs each frame the compositor finishes.
 
 ## Building
 
@@ -55,6 +59,7 @@ These parts are easy to lose without an error:
 
 - `ViewImplementation::send_input_event()` in `Libraries/LibWebView` must send touches through the compositor, as it does
   the events of the mouse. Dragging the scrollbar and stopping a flick depend on it.
+- `Hub::UIInfo::is_on_phone` tells the Hub, and the `phone` debug request every page, that the windows moved to a monitor.
 - `LADYBIRD_MOBILE` is set in `UI/Qt/main.cpp` before any other process starts. `Libraries/LibWebView/Process.cpp` passes
   the variables that begin with `LADYBIRD_` on to the helper processes, and renderers are copies of a zygote that gets
   them too.

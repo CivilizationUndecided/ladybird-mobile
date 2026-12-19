@@ -34,6 +34,7 @@
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Motion.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/SessionStore.h>
@@ -2121,8 +2122,7 @@ void BrowserWindow::update_menu_bar_visibility()
 
     // A full-screen window has no window controls of its own on display, so the chrome leaves no room for them.
     // Nor has a phone's, which fills the screen and is closed from the system's navigation bar.
-    static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
-    auto phone_holds_window_controls = is_mobile && isMaximized();
+    auto phone_holds_window_controls = is_on_phone() && isMaximized();
     m_tabs_container->set_window_controls_visible(!show_menu_bar && has_chrome_in_titlebar() && !isFullScreen() && !page_is_fullscreen() && !phone_holds_window_controls);
 }
 
@@ -2739,6 +2739,7 @@ void BrowserWindow::resizeEvent(QResizeEvent* event)
         panel->update_width();
     QWidget::resizeEvent(event);
     update_window_border();
+    follow_screen_of_window(*this);
 
     for_each_tab([&](auto& tab) {
         tab.view().set_window_size({ width(), height() });
@@ -2762,6 +2763,7 @@ void BrowserWindow::changeEvent(QEvent* event)
     } else if (event->type() == QEvent::WindowStateChange) {
         if (isMaximized() || isFullScreen())
             clear_resize_cursor();
+        follow_screen_of_window(*this);
         if (isFullScreen()) {
             m_alt_key_pressed_alone = false;
             hide_temporary_menu_bar();
