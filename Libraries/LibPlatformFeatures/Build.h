@@ -23,6 +23,8 @@ struct Build {
     bool has_system_ffmpeg { false };
     // Video can be decoded through VA-API.
     bool has_vaapi { false };
+    // Video can be decoded through Linux's V4L2 decoders, which phones and single-board computers have.
+    bool has_v4l2 { false };
     // The Compositor paints through Direct3D 12, and Direct3D 12 textures are shared between processes.
     bool shares_direct3d_textures { false };
 
@@ -30,6 +32,8 @@ struct Build {
     constexpr bool decodes_video_through_vulkan() const { return shares_vulkan_images; }
     // Video decoded through VA-API reaches the Compositor as dma-bufs, which it imports through Vulkan.
     constexpr bool decodes_video_through_vaapi() const { return shares_vulkan_images && has_vaapi; }
+    // Video decoded through V4L2 does so as well.
+    constexpr bool decodes_video_through_v4l2() const { return shares_vulkan_images && has_v4l2; }
 
     constexpr bool includes(Feature feature) const
     {
@@ -70,6 +74,8 @@ struct Build {
             return shares_direct3d_textures;
         case Feature::SystemFFmpegH265AlphaLayers:
             return has_system_ffmpeg;
+        case Feature::V4L2Video:
+            return decodes_video_through_v4l2();
         }
         VERIFY_NOT_REACHED();
     }
@@ -77,7 +83,7 @@ struct Build {
     // A build with every feature, so that tests can decide them all on any platform.
     static constexpr Build with_every_feature()
     {
-        return { .paints_through_vulkan = true, .shares_vulkan_images = true, .has_system_ffmpeg = true, .has_vaapi = true, .shares_direct3d_textures = true };
+        return { .paints_through_vulkan = true, .shares_vulkan_images = true, .has_system_ffmpeg = true, .has_vaapi = true, .has_v4l2 = true, .shares_direct3d_textures = true };
     }
 };
 
@@ -107,6 +113,12 @@ constexpr bool has_vaapi = true;
 constexpr bool has_vaapi = false;
 #endif
 
+#if defined(AK_OS_LINUX) && !defined(AK_OS_ANDROID)
+constexpr bool has_v4l2 = true;
+#else
+constexpr bool has_v4l2 = false;
+#endif
+
 #ifdef USE_DIRECTX
 constexpr bool shares_direct3d_textures = true;
 #else
@@ -120,6 +132,7 @@ constexpr Build this_build {
     .shares_vulkan_images = Detail::shares_vulkan_images,
     .has_system_ffmpeg = Detail::has_system_ffmpeg,
     .has_vaapi = Detail::has_vaapi,
+    .has_v4l2 = Detail::has_v4l2,
     .shares_direct3d_textures = Detail::shares_direct3d_textures,
 };
 

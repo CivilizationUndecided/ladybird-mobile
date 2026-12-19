@@ -44,6 +44,8 @@ public:
     void allow_clocks();
     void allow_random_numbers();
     void allow_gpu_device_operations();
+    // For a process that decodes through V4L2. Landlock has to limit the devices it can open, as cameras are V4L2 too.
+    void allow_video4linux_operations();
     void allow_process_metadata();
     void allow_common_runtime();
     void allow_prctl();

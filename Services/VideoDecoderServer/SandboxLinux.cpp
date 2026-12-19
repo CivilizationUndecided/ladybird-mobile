@@ -12,7 +12,7 @@
 
 namespace VideoDecoderServer {
 
-ErrorOr<void> restrict_filesystem(bool allow_gpu_driver)
+ErrorOr<void> restrict_filesystem(bool allow_gpu_driver, StringView v4l2_decoder_path)
 {
     TRY(Sandbox::install_no_new_privileges());
     TRY(Sandbox::configure_runtime());
@@ -28,6 +28,8 @@ ErrorOr<void> restrict_filesystem(bool allow_gpu_driver)
     TRY(Sandbox::add_path_if_exists(paths, "/proc/self"sv, Sandbox::PathRule::Access::ReadOnly));
     if (allow_gpu_driver)
         TRY(Sandbox::add_gpu_driver_paths(paths));
+    if (!v4l2_decoder_path.is_empty())
+        TRY(Sandbox::add_path_if_exists(paths, v4l2_decoder_path, Sandbox::PathRule::Access::ReadWrite));
 
     TRY(Sandbox::restrict_filesystem(paths.span()));
     return {};
@@ -46,6 +48,7 @@ ErrorOr<void> apply_sandbox(StringView)
     // The driver opens its device files for writing once decoding starts. Landlock limits writes to those.
     policy.allow_filesystem_writes();
     policy.allow_gpu_device_operations();
+    policy.allow_video4linux_operations();
     policy.allow_executable_memory_mappings();
     policy.allow_writable_executable_memory_mappings();
     TRY(policy.install());

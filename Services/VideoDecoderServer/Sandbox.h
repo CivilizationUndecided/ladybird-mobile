@@ -20,7 +20,7 @@ namespace VideoDecoderServer {
 #if defined(AK_OS_LINUX)
 // Landlock confines only the calling thread and the threads that it starts later, so this has to run before the GPU
 // driver starts its threads. apply_sandbox() then installs the rest of the sandbox.
-[[nodiscard]] ErrorOr<void> restrict_filesystem(bool allow_gpu_driver);
+[[nodiscard]] ErrorOr<void> restrict_filesystem(bool allow_gpu_driver, StringView v4l2_decoder_path);
 #endif
 
 #if defined(AK_OS_LINUX) || defined(AK_OS_MACOS)

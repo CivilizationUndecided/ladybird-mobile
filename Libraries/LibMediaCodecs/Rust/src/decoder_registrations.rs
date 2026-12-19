@@ -13,6 +13,8 @@ use crate::ffmpeg::ffmpeg_video_decoder::FFmpegVideoDecoder;
 use crate::ffmpeg::ffmpeg_vulkan_video_decoder::FFmpegVulkanVideoDecoder;
 #[cfg(target_os = "linux")]
 use crate::ffmpeg::system_ffmpeg_decoders;
+#[cfg(target_os = "linux")]
+use crate::v4l2::v4l2_video_decoder::V4L2VideoDecoder;
 #[cfg(target_os = "macos")]
 use crate::video_toolbox::video_toolbox_video_decoder::VideoToolboxVideoDecoder;
 #[cfg(windows)]
@@ -97,6 +99,11 @@ pub fn hardware_video_decoders() -> &'static [VideoDecoderRegistration] {
         VideoDecoderRegistration::Functions {
             capabilities: FFmpegD3D12VAVideoDecoder::capabilities,
             create: FFmpegD3D12VAVideoDecoder::try_create,
+        },
+        #[cfg(target_os = "linux")]
+        VideoDecoderRegistration::Functions {
+            capabilities: V4L2VideoDecoder::capabilities,
+            create: V4L2VideoDecoder::try_create,
         },
         #[cfg(target_os = "linux")]
         VideoDecoderRegistration::Functions {

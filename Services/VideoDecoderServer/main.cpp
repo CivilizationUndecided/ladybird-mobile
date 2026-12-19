@@ -23,6 +23,7 @@
 #include <LibMediaCodecs/Vulkan/VulkanVideoDevice.h>
 #include <LibPlatformFeatures/ProcessFeatures.h>
 #include <VideoDecoderServer/Sandbox.h>
+#include <string.h>
 
 #if defined(AK_OS_LINUX) && !defined(AK_OS_ANDROID)
 #    include <LibMediaCodecs/FFmpeg/SystemFFmpeg.h>
@@ -31,6 +32,10 @@
 // Serves the connections of the process on the event loop of this thread, which runs once this returns 0. The hardware
 // decoders are hosted for as long as the process runs.
 extern "C" int video_decoder_server_initialize(ReadonlyBytes mach_server_name, bool host_software_decoders);
+
+#if defined(AK_OS_LINUX) && !defined(AK_OS_ANDROID)
+extern "C" char const* video_decoder_server_find_v4l2_decoder();
+#endif
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
@@ -113,8 +118,16 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 #endif
 
 #if defined(AK_OS_LINUX)
+    // The sandbox only lets the process open the one device file, which each decoder opens for a session of its own.
+    StringView v4l2_decoder_path;
+#    if !defined(AK_OS_ANDROID)
+    if (features.is_enabled(PlatformFeatures::Feature::V4L2Video)) {
+        if (auto const* path = video_decoder_server_find_v4l2_decoder())
+            v4l2_decoder_path = { path, strlen(path) };
+    }
+#    endif
     if (!disable_sandbox)
-        TRY(VideoDecoderServer::restrict_filesystem(gpu_device_identity.has_value() || vaapi_render_node.has_value()));
+        TRY(VideoDecoderServer::restrict_filesystem(gpu_device_identity.has_value() || vaapi_render_node.has_value(), v4l2_decoder_path));
 #endif
 
 #ifdef USE_VULKAN_DMABUF_IMAGES

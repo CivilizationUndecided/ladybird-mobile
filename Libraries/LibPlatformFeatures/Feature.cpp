@@ -67,6 +67,8 @@ StringView feature_id(Feature feature)
         return "d3d12_video.bundled_ffmpeg.av1"sv;
     case Feature::SystemFFmpegH265AlphaLayers:
         return "system_ffmpeg.h265_alpha_layers"sv;
+    case Feature::V4L2Video:
+        return "v4l2_video"sv;
     }
     VERIFY_NOT_REACHED();
 }
@@ -111,6 +113,7 @@ FeatureProcess process_of(Feature feature)
     case Feature::D3D12VideoBundledFFmpeg:
     case Feature::D3D12VideoBundledFFmpegVP9:
     case Feature::D3D12VideoBundledFFmpegAV1:
+    case Feature::V4L2Video:
         return FeatureProcess::VideoDecoderServer;
     case Feature::SystemFFmpegH265AlphaLayers:
         return FeatureProcess::MediaServer;
@@ -141,6 +144,7 @@ Optional<Feature> dependency_of(Feature feature)
     case Feature::VulkanVideoSystemFFmpegH265:
         return Feature::VulkanVideoSystemFFmpeg;
     case Feature::VAAPIVideo:
+    case Feature::V4L2Video:
         return Feature::YCbCrImport;
     case Feature::VAAPIVideoBundledFFmpeg:
     case Feature::VAAPIVideoSystemFFmpeg:

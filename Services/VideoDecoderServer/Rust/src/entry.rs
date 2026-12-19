@@ -43,6 +43,23 @@ fn initialize(mach_server_name: &str, hosted_decoders: &'static [VideoDecoderReg
     Ok(())
 }
 
+// Looks for a V4L2 video decoder, and returns the path of its device file, or null without one. The path stays valid for as
+// long as the process runs.
+#[cfg(target_os = "linux")]
+#[unsafe(no_mangle)]
+pub extern "C" fn video_decoder_server_find_v4l2_decoder() -> *const std::ffi::c_char {
+    use libmediadecoders_rust::v4l2::device::V4L2DecoderDevice;
+    use std::ffi::CString;
+    use std::sync::OnceLock;
+
+    static PATH: OnceLock<Option<CString>> = OnceLock::new();
+    abort_on_panic(|| {
+        PATH.get_or_init(|| CString::new(V4L2DecoderDevice::find_for_process()?.path().to_str()?).ok())
+            .as_ref()
+            .map_or(std::ptr::null(), |path| path.as_ptr())
+    })
+}
+
 // Serves the Browser's control connection, and the client it connects, on the Core::EventLoop of the calling thread,
 // which the caller runs once this returns 0. The server hosts its own hardware decoders, and FFmpeg's software decoders
 // after them if it is asked to.

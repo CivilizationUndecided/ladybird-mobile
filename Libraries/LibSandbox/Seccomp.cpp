@@ -2865,6 +2865,16 @@ void SeccompPolicy::allow_random_numbers()
     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, getrandom);
 }
 
+void SeccompPolicy::allow_video4linux_operations()
+{
+    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_ioctl, 0, 5));
+    append(SECCOMP_LOAD_ARGUMENT(1));
+    append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, static_cast<u32>(_IO(0xff, 0))));
+    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<u32>(_IO('V', 0)), 0, 1));
+    append(SECCOMP_ALLOW);
+    append(SECCOMP_LOAD_SYSCALL_NR);
+}
+
 void SeccompPolicy::allow_gpu_device_operations()
 {
     // NVIDIA tries to chmod its device nodes. Refuse permission changes with an ordinary

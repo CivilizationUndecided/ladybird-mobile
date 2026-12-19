@@ -50,6 +50,7 @@ enum class Feature : u8 {
     D3D12VideoBundledFFmpegVP9,
     D3D12VideoBundledFFmpegAV1,
     SystemFFmpegH265AlphaLayers,
+    V4L2Video,
 };
 
 constexpr Array all_features {
@@ -81,6 +82,7 @@ constexpr Array all_features {
     Feature::D3D12VideoBundledFFmpegVP9,
     Feature::D3D12VideoBundledFFmpegAV1,
     Feature::SystemFFmpegH265AlphaLayers,
+    Feature::V4L2Video,
 };
 
 StringView feature_id(Feature);

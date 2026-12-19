@@ -31,6 +31,8 @@ pub mod test_support;
 #[cfg(test)]
 pub mod tests;
 #[cfg(all(feature = "platform-decoders", target_os = "linux"))]
+pub mod v4l2;
+#[cfg(all(feature = "platform-decoders", target_os = "linux"))]
 pub mod vaapi;
 pub mod video_bitstream_analysis;
 #[cfg(all(

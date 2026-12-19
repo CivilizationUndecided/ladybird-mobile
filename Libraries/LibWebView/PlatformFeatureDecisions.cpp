@@ -248,6 +248,9 @@ static Optional<String> missing_capability(Feature feature, SystemFacts const& f
         if (facts.system_ffmpeg->avcodec_version < FFmpegFacts::version(62, 0, 0))
             return MUST(String::formatted("The system FFmpeg does not decode alpha layers, libavcodec {}", facts.system_ffmpeg->avcodec_version_string()));
         return {};
+    case Feature::V4L2Video:
+        // The probe does not look for V4L2 devices. The VideoDecoderServer does, and offers no decoder without one.
+        return {};
     }
     VERIFY_NOT_REACHED();
 }

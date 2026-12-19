@@ -313,7 +313,7 @@ TEST_CASE(each_process_is_given_only_its_own_features)
     EXPECT_EQ(decisions.features_for(FeatureProcess::VideoDecoderServer).to_byte_string(),
         "vulkan_video,vulkan_video.bundled_ffmpeg,vulkan_video.bundled_ffmpeg.direct_export,vulkan_video.bundled_ffmpeg.vp9,vulkan_video.bundled_ffmpeg.av1,vulkan_video.bundled_ffmpeg.av1.keep_sequence_header_enable_ref_mvs_flag,vulkan_video.system_ffmpeg,vulkan_video.system_ffmpeg.h264,vulkan_video.system_ffmpeg.h265,"
         "vaapi_video,vaapi_video.bundled_ffmpeg,vaapi_video.bundled_ffmpeg.vp9,vaapi_video.bundled_ffmpeg.av1,vaapi_video.system_ffmpeg,vaapi_video.system_ffmpeg.h264,vaapi_video.system_ffmpeg.h265,"
-        "d3d12_video,d3d12_video.media_foundation,d3d12_video.media_foundation.h264,d3d12_video.media_foundation.h265,d3d12_video.bundled_ffmpeg,d3d12_video.bundled_ffmpeg.vp9,d3d12_video.bundled_ffmpeg.av1"sv);
+        "d3d12_video,d3d12_video.media_foundation,d3d12_video.media_foundation.h264,d3d12_video.media_foundation.h265,d3d12_video.bundled_ffmpeg,d3d12_video.bundled_ffmpeg.vp9,d3d12_video.bundled_ffmpeg.av1,v4l2_video"sv);
     EXPECT_EQ(decisions.features_for(FeatureProcess::MediaServer).to_byte_string(), "system_ffmpeg.h265_alpha_layers"sv);
 }
 
@@ -408,6 +408,24 @@ TEST_CASE(vaapi_needs_a_driver_and_the_codecs_it_decodes)
     EXPECT_EQ(decisions.status_of(Feature::VAAPIVideo).state, FeatureStatus::State::Unsupported);
     EXPECT_EQ(decisions.status_of(Feature::VAAPIVideoBundledFFmpegVP9).blocking_feature, Feature::VAAPIVideo);
     EXPECT(decisions.is_enabled(Feature::VulkanVideo));
+}
+
+// As on a phone, whose GPU samples video but decodes none.
+TEST_CASE(v4l2_video_needs_only_a_gpu_that_samples_video)
+{
+    auto facts = facts_with_a_separate_dpb();
+    facts.vaapi.clear();
+    facts.gpu->cannot_decode_video_because = "No video decode queue"_string;
+    auto decisions = evaluate(facts);
+    EXPECT(!decisions.is_enabled(Feature::VulkanVideo));
+    EXPECT(decisions.is_enabled(Feature::V4L2Video));
+
+    FeatureOverrides overrides;
+    overrides.disabled.set(Feature::V4L2Video);
+    EXPECT_EQ(evaluate(facts, overrides).status_of(Feature::V4L2Video).state, FeatureStatus::State::DisabledByUser);
+
+    facts.gpu->supports_ycbcr_sampling = false;
+    EXPECT_EQ(evaluate(facts).status_of(Feature::V4L2Video).blocking_feature, Feature::YCbCrImport);
 }
 
 TEST_CASE(nvidia_av1_decoding_works_around_the_tiles_bug)

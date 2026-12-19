@@ -8,7 +8,7 @@ use super::*;
 use crate::ffmpeg::ffmpeg_decoder_shim::load_system_library;
 use crate::platform_features::initialize_video_decoder_server_features;
 use crate::tests::hardware_decode_test_harness::{
-    FailingDecodeStep, VAAPI_AND_VULKAN_VIDEO_FEATURES, expect_a_corrupted_frame_to_be_reported_once,
+    FailingDecodeStep, VIDEO_DECODER_SERVER_FEATURES, expect_a_corrupted_frame_to_be_reported_once,
     expect_a_corrupted_frame_to_come_out_in_decode_order, expect_an_inter_frame_size_change_to_need_another_decoder,
     expect_every_frame_across_a_size_change, expect_scene_peaks_of_every_frame,
     expect_the_high_dynamic_range_metadata_in_the_bitstream,
@@ -22,7 +22,7 @@ fn create_process_device() -> bool {
         return true;
     }
 
-    initialize_video_decoder_server_features(VAAPI_AND_VULKAN_VIDEO_FEATURES);
+    initialize_video_decoder_server_features(VIDEO_DECODER_SERVER_FEATURES);
     load_system_library();
 
     create_vulkan_video_device_for_testing()
