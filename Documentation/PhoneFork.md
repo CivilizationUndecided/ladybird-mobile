@@ -4,8 +4,8 @@ This is a fork of [Ladybird](https://github.com/LadybirdBrowser/ladybird) that m
 with a touch screen. It is made for, and tested on, a Motorola ThinkPhone running Arch Linux ARM and Plasma Mobile. It is
 not an official Ladybird build: please report problems with it here, not upstream.
 
-The changes below are a few commits on top of Ladybird's `master` branch, as of commit `9e2ad18983` (December 19, 2026),
-which is 2039 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
+The changes below are a few commits on top of Ladybird's `master` branch, as of commit `d685ae43ac` (December 19, 2026),
+which is 2208 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
 the earlier version, with an interface of its own.
 
 ## What it adds
@@ -21,6 +21,9 @@ the earlier version, with an interface of its own.
 - **Phone layout**: pages are laid out by their `<meta name=viewport>`, and those without one at 980 pixels, scaled to
   fit. Sites are told that the pointer is coarse and cannot hover, and get a User-Agent of a mobile browser.
 - **Zooming** holds the raster of the page while the fingers move, so it stays smooth on a screen with many pixels.
+- **Video decodes in hardware** through V4L2 (`Libraries/LibMediaCodecs/Rust/src/v4l2`), which is what phone SoCs have in
+  place of VA-API and Vulkan Video: 8-bit H.264, HEVC and VP9, shown without a copy. Other video, such as AV1 and 10-bit,
+  decodes in software. `--disable-features=v4l2_video` turns it off. Video calls encode in software, as VP8.
 - **The interface**: taller menu rows, lists that scroll by touch, and no window buttons in a maximized window.
 
 On a monitor plugged into the phone, Ladybird is the desktop browser instead: the phone layout, the mobile User-Agent, the
@@ -63,5 +66,8 @@ These parts are easy to lose without an error:
 - `LADYBIRD_MOBILE` is set in `UI/Qt/main.cpp` before any other process starts. `Libraries/LibWebView/Process.cpp` passes
   the variables that begin with `LADYBIRD_` on to the helper processes, and renderers are copies of a zygote that gets
   them too.
+- The V4L2 decoder is a platform feature, `v4l2_video`, whose number `Libraries/LibMediaCodecs` repeats. Its device file has
+  to be in the list that `Services/VideoDecoderServer/SandboxLinux.cpp` gives to Landlock, or it fails to open and video
+  falls back to software without an error.
 - Touches, unlike the mouse, reach `on_finish_handling_mouse_event` only because of the fork, which is how the page says
   that it keeps a drag for itself.
