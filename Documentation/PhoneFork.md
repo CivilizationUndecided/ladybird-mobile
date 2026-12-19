@@ -1,0 +1,62 @@
+# Ladybird for phones
+
+This is a fork of [Ladybird](https://github.com/LadybirdBrowser/ladybird) that makes its Qt interface work on a phone
+with a touch screen. It is made for, and tested on, a Motorola ThinkPhone running Arch Linux ARM and Plasma Mobile. It is
+not an official Ladybird build: please report problems with it here, not upstream.
+
+The changes below are a few commits on top of Ladybird's `master` branch, as of commit `9e2ad18983` (December 19, 2026),
+which is 2039 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
+the earlier version, with an interface of its own.
+
+## What it adds
+
+- **Touch** (`UI/Qt/TouchGestures.cpp`): tap to click, drag and flick to scroll, two fingers to zoom and move the page,
+  and a drag from the left or right edge to go back or forward. A touch that stops a flick does not click.
+- **Holding a finger**: on text, selects the word, and more of them as the finger moves, then offers to copy, cut, paste
+  and select all. On a link, an image or a video, opens its menu.
+- **Pages that handle touch themselves**, such as maps, keep their drags, through `preventDefault()` or `touch-action`.
+- **The scrollbar** can be grabbed with a finger while it is shown.
+- **The on-screen keyboard** opens when a field is tapped, which Ladybird does by itself by now. The fork only keeps it
+  closed when a finger that dragged something is lifted.
+- **Phone layout**: pages are laid out by their `<meta name=viewport>`, and those without one at 980 pixels, scaled to
+  fit. Sites are told that the pointer is coarse and cannot hover, and get a User-Agent of a mobile browser.
+- **Zooming** holds the raster of the page while the fingers move, so it stays smooth on a screen with many pixels.
+- **The interface**: taller menu rows, lists that scroll by touch, and no window buttons in a maximized window.
+
+`LADYBIRD_MOBILE=0` in the environment turns off what is not about touch input itself. `LADYBIRD_FRAME_TIMING=1` logs
+each frame the compositor finishes.
+
+## Building
+
+`Meta/CMake/phone/toolchain.cmake` cross-compiles for aarch64 Linux. It needs `PHONE_TOOLS`, a folder with the compiler
+wrappers `aarch64-linux-gnu-clang` and `aarch64-linux-gnu-clang++`, and `PHONE_SYSROOT`, the phone's root file system
+with Qt's headers and libraries. This computer's Qt must be the same version as the phone's.
+
+```sh
+cmake -S . -B Build/phone -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DLADYBIRD_VCPKG_TYPE=phone \
+    -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$PWD/Meta/CMake/phone/toolchain.cmake" \
+    -DVCPKG_TARGET_TRIPLET=arm64-linux-phone -DVCPKG_HOST_TRIPLET=x64-linux-dynamic \
+    -DRUST_TARGET_TRIPLE=aarch64-unknown-linux-gnu \
+    -DQT_HOST_PATH=/usr -DQT_HOST_PATH_CMAKE_DIR=/usr/lib/cmake
+cmake --build Build/phone
+```
+
+## Following upstream
+
+Make a new branch from the fork's, and rebase it onto a newer commit of `master` or onto a release tag:
+
+```sh
+git fetch upstream
+git rebase --onto upstream/master <old base> <new branch>
+```
+
+These parts are easy to lose without an error:
+
+- `ViewImplementation::send_input_event()` in `Libraries/LibWebView` must send touches through the compositor, as it does
+  the events of the mouse. Dragging the scrollbar and stopping a flick depend on it.
+- `LADYBIRD_MOBILE` is set in `UI/Qt/main.cpp` before any other process starts. `Libraries/LibWebView/Process.cpp` passes
+  the variables that begin with `LADYBIRD_` on to the helper processes, and renderers are copies of a zygote that gets
+  them too.
+- Touches, unlike the mouse, reach `on_finish_handling_mouse_event` only because of the fork, which is how the page says
+  that it keeps a drag for itself.

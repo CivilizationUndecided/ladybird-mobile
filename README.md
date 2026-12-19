@@ -1,5 +1,9 @@
 # Ladybird
 
+> [!NOTE]
+> This is an unofficial fork that makes Ladybird work on phones with a touch screen. See
+> [what it adds and how to build it](Documentation/PhoneFork.md).
+
 [Ladybird](https://ladybird.org) is a truly independent web browser, using a novel engine based on web standards.
 
 > [!IMPORTANT]
