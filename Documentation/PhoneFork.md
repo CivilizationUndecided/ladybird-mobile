@@ -16,8 +16,8 @@ the earlier version, with an interface of its own.
   and select all. On a link, an image or a video, opens its menu.
 - **Pages that handle touch themselves**, such as maps, keep their drags, through `preventDefault()` or `touch-action`.
 - **The scrollbar** can be grabbed with a finger while it is shown.
-- **The on-screen keyboard** opens when a field is tapped, which Ladybird does by itself by now. The fork only keeps it
-  closed when a finger that dragged something is lifted.
+- **The on-screen keyboard** opens when a field is tapped. Ladybird asks for it by itself by now; the fork makes that
+  work for the first field tapped in a window on Wayland, and keeps it closed when a finger dragged something.
 - **Phone layout**: pages are laid out by their `<meta name=viewport>`, and those without one at 980 pixels, scaled to
   fit. Sites are told that the pointer is coarse and cannot hover, and get a User-Agent of a mobile browser.
 - **Zooming** holds the raster of the page while the fingers move, so it stays smooth on a screen with many pixels.

@@ -1528,8 +1528,16 @@ void WebContentView::update_input_panel()
 //     click left behind.
 void WebContentView::show_input_panel_for_click()
 {
-    if (hasFocus() && qApp->autoSipEnabled() && wants_input_panel(input_method_state()))
-        QGuiApplication::inputMethod()->show();
+    if (!hasFocus() || !qApp->autoSipEnabled() || !wants_input_panel(input_method_state()))
+        return;
+    // NB: On Wayland, Qt looks at whether the focus object accepts text only when it hears of another focus object. The
+    //     view usually has the focus before the click makes it accept text, so without this the compositor ignores the
+    //     request for the panel until some other text field, such as the address bar, has had the focus.
+    if (auto* window_handle = window()->windowHandle(); window_handle && !QGuiApplication::inputMethod()->isVisible()) {
+        emit window_handle->focusObjectChanged(nullptr);
+        emit window_handle->focusObjectChanged(this);
+    }
+    QGuiApplication::inputMethod()->show();
 }
 
 void WebContentView::update_page_focus()
