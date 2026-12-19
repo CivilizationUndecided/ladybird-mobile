@@ -65,6 +65,7 @@ set(SOURCES
     ImageDecoderControlClient.cpp
     ImageDecoderManager.cpp
     LingeringIndicator.cpp
+    LoadBoost.cpp
     MediaSessionCoordinator.cpp
     NavigationLoader.cpp
     NavigationParamsCreation.cpp

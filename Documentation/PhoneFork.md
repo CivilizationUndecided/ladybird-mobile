@@ -24,6 +24,9 @@ the earlier version, with an interface of its own.
 - **Video decodes in hardware** through V4L2 (`Libraries/LibMediaCodecs/Rust/src/v4l2`), which is what phone SoCs have in
   place of VA-API and Vulkan Video: 8-bit H.264, HEVC and VP9, shown without a copy. Other video, such as AV1 and 10-bit,
   decodes in software. `--disable-features=v4l2_video` turns it off. Video calls encode in software, as VP8.
+- **Pages load faster**: while a page loads, the browser asks Linux for fast cores at high clocks
+  (`Libraries/LibWebView/LoadBoost.cpp`), for 6 seconds at most. This needs a kernel with `CONFIG_UCLAMP_TASK`.
+  `LADYBIRD_LOAD_BOOST=0` in the environment turns it off.
 - **The interface**: taller menu rows, lists that scroll by touch, and no window buttons in a maximized window.
 
 On a monitor plugged into the phone, Ladybird is the desktop browser instead: the phone layout, the mobile User-Agent, the

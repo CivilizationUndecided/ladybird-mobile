@@ -50,6 +50,7 @@
 #include <LibWebView/ExtensionWebNavigation.h>
 #include <LibWebView/HelperProcess.h>
 #include <LibWebView/HistoryDebug.h>
+#include <LibWebView/LoadBoost.h>
 #include <LibWebView/PageHost.h>
 #include <LibWebView/PageTranslation.h>
 #include <LibWebView/PermissionManager.h>
@@ -191,6 +192,8 @@ ViewImplementation::ViewImplementation(IsPrivate is_private)
 
 ViewImplementation::~ViewImplementation()
 {
+    if (m_is_loading)
+        LoadBoost::the().view_did_change_loading_state(view_id(), false);
     ExtensionIdentity::view_will_close(*this);
     ExtensionTabs::view_will_close(*this);
     ExtensionActions::view_will_close(*this);
@@ -4741,6 +4744,7 @@ void ViewImplementation::set_loading_state(bool is_loading)
         m_finished_loading_time.clear();
     else
         m_finished_loading_time = MonotonicTime::now();
+    LoadBoost::the().view_did_change_loading_state(view_id(), is_loading);
     if (on_loading_state_change)
         on_loading_state_change(is_loading);
     ExtensionTabs::view_did_change(*this);

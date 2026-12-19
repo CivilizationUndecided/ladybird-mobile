@@ -12,6 +12,7 @@
 #include <LibCore/System.h>
 #include <LibIPC/Connection.h>
 #include <LibThreading/Thread.h>
+#include <LibWebView/LoadBoost.h>
 #include <LibWebView/ProcessManager.h>
 
 namespace WebView {
@@ -148,6 +149,9 @@ ChildIdentity ProcessManager::add_process(WebView::Process&& process)
         if (auto result = m_process_monitor.add_process(*core_process); result.is_error())
             warnln("Could not watch process {} for its exit: {}", pid, result.error());
     }
+    // NB: The browser itself is added before there is a page to load.
+    if (child_id != 0)
+        LoadBoost::the().process_was_added(pid);
     return { child_id, pid };
 }
 
