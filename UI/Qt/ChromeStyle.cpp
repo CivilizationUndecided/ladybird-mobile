@@ -2339,6 +2339,7 @@ static constexpr int SUBMENU_DELAY_MS = 150;
 static constexpr int MENU_PADDING = 6;
 static constexpr int MENU_RADIUS = 10;
 static constexpr int MENU_ROW_HEIGHT = 26;
+static constexpr int MENU_TOUCH_ROW_HEIGHT = 40;
 static constexpr int SELECT_DROPDOWN_ROW_HEIGHT = 22;
 static constexpr int SELECT_DROPDOWN_ROW_VERTICAL_INSET = 3;
 static constexpr int MENU_ROW_INSET = 10;
@@ -2620,7 +2621,9 @@ public:
                     auto const text_height = QFontMetrics(widget->font()).height() + (2 * SELECT_DROPDOWN_ROW_VERTICAL_INSET);
                     return { width, qMax(SELECT_DROPDOWN_ROW_HEIGHT, text_height) };
                 }
-                return { width, MENU_ROW_HEIGHT };
+                // A finger needs taller rows than a mouse.
+                static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
+                return { width, is_mobile ? MENU_TOUCH_ROW_HEIGHT : MENU_ROW_HEIGHT };
             }
         }
         return QProxyStyle::sizeFromContents(type, option, contents_size, widget);

@@ -625,6 +625,11 @@ void ActionBinding::update()
 #if !defined(AK_OS_MACOS)
 void execute_context_menu(QMenu& menu, QPoint const& global_position)
 {
+    static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
+    if (is_mobile) {
+        for (auto* action : menu.actions())
+            action->setShortcutVisibleInContextMenu(false);
+    }
     menu.exec(global_position);
 }
 

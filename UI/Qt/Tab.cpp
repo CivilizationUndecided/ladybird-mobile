@@ -327,6 +327,10 @@ void Tab::initialize(Optional<u64> hub_view_id)
     QObject::connect(m_view, &WebContentView::image_overlay_needs_update, this, &Tab::update_hover_label);
 
     view().on_link_hover = [this](auto const& url) {
+        // A finger does not hover, so on a phone the link of the last tap would stay over the page.
+        static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
+        if (is_mobile)
+            return;
         m_hover_text = qstring_from_ak_string(url.to_byte_string());
         update_hover_label();
     };

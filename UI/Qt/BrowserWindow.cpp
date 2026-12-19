@@ -2120,7 +2120,10 @@ void BrowserWindow::update_menu_bar_visibility()
     menuBar()->setVisible(show_menu_bar);
 
     // A full-screen window has no window controls of its own on display, so the chrome leaves no room for them.
-    m_tabs_container->set_window_controls_visible(!show_menu_bar && has_chrome_in_titlebar() && !isFullScreen() && !page_is_fullscreen());
+    // Nor has a phone's, which fills the screen and is closed from the system's navigation bar.
+    static bool const is_mobile = qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1");
+    auto phone_holds_window_controls = is_mobile && isMaximized();
+    m_tabs_container->set_window_controls_visible(!show_menu_bar && has_chrome_in_titlebar() && !isFullScreen() && !page_is_fullscreen() && !phone_holds_window_controls);
 }
 
 bool BrowserWindow::page_is_fullscreen() const

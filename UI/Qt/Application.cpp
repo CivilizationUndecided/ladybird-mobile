@@ -127,6 +127,8 @@
 #    include <unistd.h>
 #endif
 
+#include <QAbstractItemView>
+#include <QAbstractScrollArea>
 #include <QAction>
 #include <QActionGroup>
 #include <QClipboard>
@@ -149,6 +151,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QScreen>
+#include <QScroller>
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QStringDecoder>
@@ -354,6 +357,24 @@ static Vector<BrowserWindow*> visible_browser_windows_active_first(BrowserWindow
 static bool s_browser_has_started = false;
 static Vector<ByteString> s_urls_opened_before_browser_started;
 
+// Lets a finger flick the lists of the browser's own interface, such as downloads and bookmarks.
+class TouchScrollingInstaller final : public QObject {
+public:
+    virtual bool eventFilter(QObject* object, QEvent* event) override
+    {
+        if (event->type() == QEvent::Polish) {
+            if (auto* area = qobject_cast<QAbstractScrollArea*>(object)) {
+                if (auto* items = qobject_cast<QAbstractItemView*>(area)) {
+                    items->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+                    items->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+                }
+                QScroller::grabGesture(area->viewport(), QScroller::TouchGesture);
+            }
+        }
+        return false;
+    }
+};
+
 class LadybirdQApplication : public QApplication {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -368,6 +389,8 @@ public:
         install_appkit_first_responder_repair();
 #endif
         installEventFilter(&m_plain_text_event_filter);
+        if (qEnvironmentVariable("LADYBIRD_MOBILE") == QStringLiteral("1"))
+            installEventFilter(&m_touch_scrolling_installer);
 #if defined(AK_OS_WINDOWS)
         installNativeEventFilter(&m_dispatcher_event_filter);
         installNativeEventFilter(&m_accessibility_request_event_filter);
@@ -499,6 +522,7 @@ public:
 #endif
 
     PlainTextEventFilter m_plain_text_event_filter;
+    TouchScrollingInstaller m_touch_scrolling_installer;
 #if defined(AK_OS_WINDOWS)
     NativeWindowsDispatcherEventFilter m_dispatcher_event_filter;
     NativeWindowsAccessibilityRequestEventFilter m_accessibility_request_event_filter;
