@@ -81,7 +81,8 @@ impl Default for Appearance {
             show_sidebar_button: true,
             show_home_button: false,
             show_menu_bar: false,
-            always_show_scrollbars: cfg!(not(target_os = "macos")),
+            // NB: They stay shown without this where platform_scrollbars_always_shown() says so, as on a monitor.
+            always_show_scrollbars: false,
             show_bookmarks_bar: ShowBookmarksBar::Never,
             interface_theme: ThemePreference::System,
             website_color_scheme: ThemePreference::System,

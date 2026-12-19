@@ -180,8 +180,8 @@ fn restoring_the_previous_session_is_off_unless_saved_as_on() {
 }
 
 #[test]
-fn scrollbars_are_always_shown_by_platform_unless_a_boolean_says_otherwise() {
-    let default = cfg!(not(target_os = "macos"));
+fn scrollbars_are_not_always_shown_unless_a_boolean_says_so() {
+    let default = false;
     for json in [
         "{}",
         r#"{"appearance":{"alwaysShowScrollbars":"true"}}"#,

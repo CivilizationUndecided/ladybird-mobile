@@ -140,7 +140,7 @@ fn translated_thumb_rect(scrollbar: &AsyncScrollbar, scroll_offset: FloatPoint, 
 impl ScrollbarController {
     // Overlay scrollbars are hidden until their scroller scrolls. A scrollbar stays shown for this long after its
     // scroller last scrolled or the pointer left it, and then fades out.
-    pub const SHOWN_DURATION_AFTER_ACTIVITY: Duration = Duration::from_milliseconds(1000);
+    pub const SHOWN_DURATION_AFTER_ACTIVITY: Duration = Duration::from_milliseconds(1800);
 
     pub fn new(scrollbars_always_shown: bool) -> Self {
         Self {
@@ -339,7 +339,75 @@ impl ScrollbarController {
         if self.opacity(scrollbar_index) <= 0.0 {
             return None;
         }
+        self.begin_drag_of_scrollbar(
+            scrollbar_index,
+            false,
+            async_scroll_tree,
+            visual_context_tree,
+            scroll_state_snapshot,
+            position,
+        )
+    }
 
+    /// Begins a drag by a finger, which is too thick to hit a thumb exactly: It grabs one that is shown from up to
+    /// `reach_beside` beside it and `reach_along` before or after it. The thumb stays where it is until the finger
+    /// moves, and the rest of the track is left to what is under it.
+    pub fn begin_touch_drag(
+        &mut self,
+        async_scroll_tree: &AsyncScrollTree,
+        visual_context_tree: &Arc<VisualContextTree>,
+        scroll_state_snapshot: &ScrollStateSnapshot,
+        position: FloatPoint,
+        reach_beside: f32,
+        reach_along: f32,
+    ) -> Option<Drag> {
+        let scrollbar_index = (0..self.scrollbars.len()).rev().find(|&i| {
+            let scrollbar = &self.scrollbars[i];
+            if !scrollbar.vertical
+                || scrollbar.ignores_pointer_input
+                || scrollbar.scroller_stable_node_id.is_none()
+                || !self.is_shown(i)
+            {
+                return false;
+            }
+            let Some(scroll_offset) =
+                async_scroll_tree.scroll_offset_for_node(scrollbar.scroll_node_index, scroll_state_snapshot)
+            else {
+                return false;
+            };
+            let Some(position) = position_in_space_of_scrollbar(
+                scrollbar,
+                visual_context_tree,
+                scroll_state_snapshot,
+                position,
+                ClipBehavior::Respect,
+            ) else {
+                return false;
+            };
+            translated_thumb_rect(scrollbar, scroll_offset, true)
+                .to_float()
+                .inflated(2.0 * reach_beside, 2.0 * reach_along)
+                .contains_point(position)
+        })?;
+        self.begin_drag_of_scrollbar(
+            scrollbar_index,
+            true,
+            async_scroll_tree,
+            visual_context_tree,
+            scroll_state_snapshot,
+            position,
+        )
+    }
+
+    fn begin_drag_of_scrollbar(
+        &mut self,
+        scrollbar_index: usize,
+        is_touch: bool,
+        async_scroll_tree: &AsyncScrollTree,
+        visual_context_tree: &Arc<VisualContextTree>,
+        scroll_state_snapshot: &ScrollStateSnapshot,
+        position: FloatPoint,
+    ) -> Option<Drag> {
         let scrollbar = &self.scrollbars[scrollbar_index];
         let scroll_offset =
             async_scroll_tree.scroll_offset_for_node(scrollbar.scroll_node_index, scroll_state_snapshot);
@@ -362,7 +430,9 @@ impl ScrollbarController {
         let primary_position = position_in_scrollbar_space
             .unwrap()
             .primary_offset_for_orientation(orientation);
-        let position_is_along_thumb = if orientation == Orientation::Vertical {
+        let position_is_along_thumb = if is_touch {
+            true
+        } else if orientation == Orientation::Vertical {
             thumb_hit_rect.contains_vertically(primary_position)
         } else {
             thumb_hit_rect.contains_horizontally(primary_position)

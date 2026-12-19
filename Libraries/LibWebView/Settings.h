@@ -75,11 +75,8 @@ struct Appearance {
     bool show_sidebar_button { true };
     bool show_home_button { false };
     bool show_menu_bar { false };
-#if defined(AK_OS_MACOS)
+    // NB: They stay shown without this where platform_scrollbars_always_shown() says so, as on a monitor.
     bool always_show_scrollbars { false };
-#else
-    bool always_show_scrollbars { true };
-#endif
     ShowBookmarksBar show_bookmarks_bar { ShowBookmarksBar::Never };
     ThemePreference interface_theme { ThemePreference::System };
     ThemePreference website_color_scheme { ThemePreference::System };

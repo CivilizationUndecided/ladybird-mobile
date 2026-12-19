@@ -445,6 +445,44 @@ impl ContextState {
             nested_context_mouse_hit: Some(hit),
             ..Default::default()
         };
+        // A finger hovers nothing and presses no track, but grabs the thumb of a scrollbar it lands near.
+        let is_touch = event.pointer_data.properties.as_ref().is_some_and(|properties| {
+            properties.pointer_type == libcompositing_rust::ipc_types::Web_PointerType::Touch
+        });
+        if is_touch && event.r#type == MouseEventType::MouseDown {
+            const REACH_BESIDE_THUMB_IN_CSS_PIXELS: f32 = 22.0;
+            const REACH_ALONG_THUMB_IN_CSS_PIXELS: f32 = 10.0;
+            let scale = self.async_scroll_tree.device_pixels_per_css_pixel() as f32;
+            self.prepare_wheel_hit_test_targets();
+            let drag = self.scrollbar_controller.begin_touch_drag(
+                &self.async_scroll_tree,
+                self.scene.visual_context_tree_for_compositing(),
+                &self.scroll_state_snapshot,
+                position,
+                REACH_BESIDE_THUMB_IN_CSS_PIXELS * scale,
+                REACH_ALONG_THUMB_IN_CSS_PIXELS * scale,
+            );
+            if let Some(drag) = drag {
+                self.scrollbar_press_scroll_operation = None;
+                self.stop_scrollbar_paging();
+                return ContextUpdateResult {
+                    accepted: true,
+                    frame_to_present: self.frame_repainting_scrollbars(),
+                    routing_decision: Some(InputRoutingDecision::BeganScrollbarDrag),
+                    routed_scroller: scroller_of_scrollbar(&self.scrollbar_controller, drag.scrollbar_index),
+                    ..Default::default()
+                };
+            }
+        }
+        if is_touch && !self.scrollbar_controller.has_captured_scrollbar() {
+            let is_move = event.r#type == MouseEventType::MouseMove;
+            if (is_move || event.r#type == MouseEventType::MouseDown)
+                && let Some(hit) = self.nested_context_taking_mouse_event_at(position, is_move)
+            {
+                return hand_to_nested_context(self, hit);
+            }
+            return ContextUpdateResult::declined(InputRoutingDecision::NotOverAScrollbar);
+        }
         match event.r#type {
             MouseEventType::MouseDown => {
                 if event.button != MouseButton::Primary {
@@ -616,7 +654,11 @@ impl ContextState {
                 if !was_paging && let Some(frame) = self.apply_scrollbar_drag(&drag, now) {
                     result.frame_to_present = Some(frame);
                 }
-                let hovered = self.scrollbar_under_pointer(position);
+                let hovered = if is_touch {
+                    None
+                } else {
+                    self.scrollbar_under_pointer(position)
+                };
                 if self.scrollbar_controller.set_hovered_scrollbar(hovered)
                     && let Some(frame) = self.frame_repainting_scrollbars()
                 {
