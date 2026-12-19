@@ -268,6 +268,10 @@ namespace AttributeNames {
     __ENUMERATE_HTML_ATTRIBUTE(onwebkitanimationiteration, "onwebkitanimationiteration")           \
     __ENUMERATE_HTML_ATTRIBUTE(onwebkitanimationstart, "onwebkitanimationstart")                   \
     __ENUMERATE_HTML_ATTRIBUTE(onwebkittransitionend, "onwebkittransitionend")                     \
+    __ENUMERATE_HTML_ATTRIBUTE(ontouchcancel, "ontouchcancel")                                     \
+    __ENUMERATE_HTML_ATTRIBUTE(ontouchend, "ontouchend")                                           \
+    __ENUMERATE_HTML_ATTRIBUTE(ontouchmove, "ontouchmove")                                         \
+    __ENUMERATE_HTML_ATTRIBUTE(ontouchstart, "ontouchstart")                                       \
     __ENUMERATE_HTML_ATTRIBUTE(onwheel, "onwheel")                                                 \
     __ENUMERATE_HTML_ATTRIBUTE(open, "open")                                                       \
     __ENUMERATE_HTML_ATTRIBUTE(optimum, "optimum")                                                 \

@@ -106,6 +106,7 @@
 #include <QStyleHints>
 #include <QTextEdit>
 #include <QTimer>
+#include <QTouchEvent>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
@@ -180,6 +181,7 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
 #endif
 
     setAttribute(Qt::WA_InputMethodEnabled, true);
+    setAttribute(Qt::WA_AcceptTouchEvents, true);
 
     // Push-based IME state (ViewImplementation::set_input_method_state) must nudge Qt to re-query inputMethodQuery().
     // Without that, the platform IME keeps the stale first-keystroke caret and surrounding text — and composition stops
@@ -436,6 +438,10 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
         if (result == Web::EventResult::NothingToScroll && event.browser_data)
             track_scroll_gesture_as_swipe(event, as<AppKitScrollGestureData>(*event.browser_data).gesture);
 #endif
+        m_touch_gestures.did_finish_handling_mouse_event(event, result);
+        // NB: Lifting a finger that dragged something clicks nothing.
+        if (event.pointer_data.ptr() && !m_touch_gestures.is_release_of_tap(event))
+            return;
         if (event.type == Web::MouseEvent::Type::MouseUp && event.button == Web::UIEvents::MouseButton::Primary && result != Web::EventResult::Dropped)
             show_input_panel_for_click();
     };
@@ -3380,8 +3386,13 @@ QPoint WebContentView::map_point_to_global_position(Gfx::IntPoint position) cons
 
 void WebContentView::did_request_context_menu(WebView::ContextMenuRequest const& request)
 {
+    if (m_touch_gestures.take_context_menu_request(request))
+        return;
     auto& menu = create_context_menu(*this, request);
-    execute_context_menu_later(m_context_menu, menu, map_point_to_global_position(request.widget_position));
+    auto position = map_point_to_global_position(request.widget_position);
+    if (auto touch_position = m_touch_gestures.take_context_menu_position(); touch_position.has_value())
+        position = mapToGlobal(touch_position->toPoint());
+    execute_context_menu_later(m_context_menu, menu, position);
 }
 
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
@@ -3435,6 +3446,13 @@ bool WebContentView::event(QEvent* event)
     }
     if (event->type() == QEvent::KeyRelease) {
         keyReleaseEvent(static_cast<QKeyEvent*>(event));
+        return true;
+    }
+    // NB: Qt makes mouse events of the touches that nothing accepts, which is what the pickers are made for.
+    if (first_is_one_of(event->type(), QEvent::TouchBegin, QEvent::TouchUpdate, QEvent::TouchEnd, QEvent::TouchCancel)
+        && !is_node_picker_active() && !m_compositor_layer_picker.has_value()) {
+        m_touch_gestures.handle_touch_event(*static_cast<QTouchEvent*>(event));
+        event->accept();
         return true;
     }
     if (event->type() == QEvent::NativeGesture && handle_native_gesture_event(*static_cast<QNativeGestureEvent const*>(event)))

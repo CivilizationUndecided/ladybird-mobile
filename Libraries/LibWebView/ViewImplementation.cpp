@@ -1885,7 +1885,9 @@ void ViewImplementation::send_input_event(size_t index)
             }
 
             pending.keyboard_dispatch_id = pending.endpoint->client().last_keyboard_dispatch_id();
-            if (!pointer_locked && !event.locked_pointer_movement.has_value() && !event.ends_middle_button_scroll && !event.pointer_data.ptr()
+            // NB: A touch stops a fling and grabs the thumb of a scrollbar in the compositor, as a press of the mouse does.
+            bool const is_for_compositor = !event.pointer_data.ptr() || event.pointer_data.ptr()->pointer_type == Web::PointerType::Touch;
+            if (!pointer_locked && !event.locked_pointer_movement.has_value() && !event.ends_middle_button_scroll && is_for_compositor
                 && pending.endpoint->handle_and_dispatch_mouse_event_in_compositor(event)) {
                 pending.routed_through_compositor = true;
                 return;
@@ -2157,10 +2159,10 @@ void ViewImplementation::finish_input_event(PendingInputEvent const& pending, We
     // A view can decide what a mouse event goes on to do by whether the page handled it, such as whether the page
     // claimed the press that starts a drag.
     if (auto const* mouse_event = event.get_pointer<Web::MouseEvent>()) {
-        if (mouse_event->pointer_data.ptr())
-            return;
         if (on_finish_handling_mouse_event)
             on_finish_handling_mouse_event(*mouse_event, event_result);
+        if (mouse_event->pointer_data.ptr())
+            return;
 
         // A zooming wheel step zooms the browser, unless the page cancelled its wheel event.
         if (mouse_event->type == Web::MouseEvent::Type::MouseWheel && pending.endpoint->is_open() && event_result != Web::EventResult::Cancelled
@@ -2322,7 +2324,12 @@ void ViewImplementation::drop_input_events_if(Function<bool(PendingInputEvent co
 void ViewImplementation::did_consume_input_event_in_compositor(Badge<WebContentPage>, u64 event_id)
 {
     // The compositor performed the default action itself, so there is no result to hand to the view, and the page got
-    // no input to open a link with.
+    // no input to open a link with. A touch it took holds a scrollbar, though, which keeps the touch as a page can.
+    for (auto const& pending : m_pending_input_events) {
+        auto const* mouse_event = pending.event.get_pointer<Web::MouseEvent>();
+        if (mouse_event && mouse_event->id == event_id && mouse_event->pointer_data.ptr() && on_finish_handling_mouse_event)
+            on_finish_handling_mouse_event(*mouse_event, Web::EventResult::Cancelled);
+    }
     m_pending_input_events.remove_first_matching([&](auto const& pending) { return Web::input_event_id(pending.event) == event_id; });
     m_inputs_to_open_links_in_new_tabs.remove_all_matching([&](auto const& input) { return input.event_id == event_id; });
     send_queued_input_events();

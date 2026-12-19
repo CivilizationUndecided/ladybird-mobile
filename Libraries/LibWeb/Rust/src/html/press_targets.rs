@@ -8,7 +8,13 @@
 
 use std::collections::HashSet;
 
+use crate::css::css_enums::keyword;
+use crate::css::css_pixels::CssPixelPoint;
+use crate::css::property_metadata::property_id;
+use crate::css::style::computed_style_read::computed_style_value;
+use crate::css::style_value::StyleValueData;
 use crate::dom::editability::is_editable_or_editing_host;
+use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_FILE_UPLOAD;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
@@ -21,6 +27,16 @@ use crate::html::input_state::{INPUT_FACT_HAS_SELECTABLE_TEXT, INPUT_FACT_USES_B
 use crate::html::media_controls;
 use crate::html::text_control::is_text_control;
 use crate::stage::MainThread;
+
+/// The keywords of touch-action that let the browser scroll.
+const PAN_KEYWORDS: [u16; 6] = [
+    keyword::PAN_X,
+    keyword::PAN_LEFT,
+    keyword::PAN_RIGHT,
+    keyword::PAN_Y,
+    keyword::PAN_UP,
+    keyword::PAN_DOWN,
+];
 
 /// `node` and its shadow-including ancestors.
 fn shadow_including_inclusive_ancestors(node: NodeRef) -> impl Iterator<Item = NodeRef> {
@@ -83,6 +99,43 @@ pub(super) fn middle_press_may_scroll(main_thread: &MainThread<'_>, node: NodeRe
             || is_text_control(&node)
             || (node.is_element() && creates_a_hyperlink(main_thread, node))
     })
+}
+
+/// Whether the touch-action of the element under a finger, or of one around it, leaves a drag by `movement` to the page.
+/// https://w3c.github.io/pointerevents/#the-touch-action-css-property
+pub(super) fn touch_action_keeps_drag_from_browser(
+    main_thread: &MainThread<'_>,
+    touched_node: NodeRef,
+    movement: CssPixelPoint,
+) -> bool {
+    let is_sideways = movement.x.raw_value().unsigned_abs() > movement.y.raw_value().unsigned_abs();
+    let pans = if is_sideways {
+        [keyword::PAN_X, keyword::PAN_LEFT, keyword::PAN_RIGHT]
+    } else {
+        [keyword::PAN_Y, keyword::PAN_UP, keyword::PAN_DOWN]
+    };
+    shadow_including_inclusive_ancestors(touched_node)
+        .filter(|node| node.is_element())
+        .filter_map(|element| {
+            computed_style_value(as_element(main_thread, element).installed_style()?, property_id::TOUCH_ACTION)
+        })
+        .any(|action| {
+            let allows = |expected: &[u16]| match &*action {
+                StyleValueData::Keyword { keyword } => expected.contains(keyword),
+                StyleValueData::ValueList { values, .. } => values.as_slice().iter().any(|value| {
+                    matches!(value.optional_data(), Some(StyleValueData::Keyword { keyword }) if expected.contains(keyword))
+                }),
+                _ => false,
+            };
+            if allows(&[keyword::AUTO, keyword::MANIPULATION]) {
+                return false;
+            }
+            // NB: A finger that has yet to move is kept only where it may pan no way at all.
+            if movement.is_zero() {
+                return !allows(&PAN_KEYWORDS);
+            }
+            !allows(&pans)
+        })
 }
 
 /// Whether a click of the middle button on `node` pastes the primary selection into it.

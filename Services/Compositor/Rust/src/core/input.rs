@@ -126,12 +126,18 @@ impl CompositorCore {
             context.borrow_mut().note_pointer_position(None);
         }
 
+        let is_touch = event.pointer_data.properties.as_ref().is_some_and(|properties| {
+            properties.pointer_type == libcompositing_rust::ipc_types::Web_PointerType::Touch
+        });
+        let mut touch_stopped_fling = false;
         if event.r#type == MouseEventType::MouseDown {
             if event.button == MouseButton::Primary {
                 context.borrow_mut().note_press_of_primary_button(event.id);
             }
             let end_event = context.borrow_mut().end_scroll_fling();
+            let stopped_fling = end_event.is_some();
             self.dispatch_scroll_fling_step(context_id, context, end_event, now);
+            touch_stopped_fling = stopped_fling && is_touch;
         }
 
         let is_wheel_event = event.r#type == MouseEventType::MouseWheel;
@@ -203,11 +209,17 @@ impl CompositorCore {
             }
         } else if handled {
             // The page still sees the events of a drag the compositor scrolls for a scrollbar the display list paints.
-            if result.scrollbar_dragged_by_compositor.is_none() {
+            // A page has no touch to see while a finger holds a scrollbar, though.
+            if is_touch || result.scrollbar_dragged_by_compositor.is_none() {
                 consume(InputRoutingDecision::ConsumedByCompositor);
                 return;
             }
             event.scrollbar_dragged_by_compositor = result.scrollbar_dragged_by_compositor;
+        }
+        // A finger that stops a fling does not press what happens to be under it. The page ignores the rest of a touch
+        // whose start it has not seen.
+        if touch_stopped_fling {
+            event.r#type = MouseEventType::MouseCancel;
         }
         record_routing(InputRoutingDecision::ForwardedToPage);
         context

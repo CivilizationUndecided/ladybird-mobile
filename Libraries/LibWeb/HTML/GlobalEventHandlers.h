@@ -111,4 +111,8 @@
     E(onwebkitanimationiteration, HTML::EventNames::webkitAnimationIteration) \
     E(onwebkitanimationstart, HTML::EventNames::webkitAnimationStart)         \
     E(onwebkittransitionend, HTML::EventNames::webkitTransitionEnd)           \
+    E(ontouchcancel, UIEvents::EventNames::touchcancel)                       \
+    E(ontouchend, UIEvents::EventNames::touchend)                             \
+    E(ontouchmove, UIEvents::EventNames::touchmove)                           \
+    E(ontouchstart, UIEvents::EventNames::touchstart)                         \
     E(onwheel, UIEvents::EventNames::wheel)

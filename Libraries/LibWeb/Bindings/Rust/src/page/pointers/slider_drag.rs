@@ -8,7 +8,7 @@
 
 use core::ptr::NonNull;
 
-use ak::Utf16String;
+use ak::{Utf16String, fly_string_raw};
 use libcompositing_rust::css_pixels::CssPixelPoint;
 use libjs_rust::api::{Trace, Vm};
 use libweb_rust::html::{media_controls, pointer_input};
@@ -153,6 +153,42 @@ impl Pointer {
         if is_release {
             self.end_media_controls_slider_drag(vm);
         }
+    }
+
+    /// Whether the page keeps the touch whose event of `event_type` was fired at `touch_target`, so that the UI neither
+    /// scrolls nor zooms with it: where the page canceled the event, unless it `is_allowed`, where touch-action says so,
+    /// and where the finger drags the thumb of a range input, which this does.
+    pub(super) fn page_keeps_touch(
+        &self,
+        vm: &Vm,
+        touch_target: DomNode,
+        event_type: usize,
+        is_allowed: bool,
+        movement: CssPixelPoint,
+        viewport_position: CssPixelPoint,
+    ) -> bool {
+        let is_move = event_type == fly_string_raw!("touchmove");
+        if !is_move && event_type != fly_string_raw!("touchstart") {
+            if event_type == fly_string_raw!("touchcancel") {
+                self.slider_drag.replace(None);
+            } else if self.slider_drag.borrow().is_some() {
+                self.suppresses_click.set(true);
+                self.continue_slider_drag(vm, SliderMouseEvent::Up(PRIMARY_BUTTON), viewport_position);
+            }
+            return false;
+        }
+        let touch_action_keeps_touch =
+            pointer_input::touch_action_keeps_drag_from_browser(on_main_thread(vm), touch_target.cell(), movement);
+        if is_allowed && is_move {
+            // A finger that drags a range input sideways moves its thumb; up or down, it scrolls the page.
+            if self.slider_drag.borrow().is_none() && movement.x.raw_value().unsigned_abs() > movement.y.raw_value().unsigned_abs() {
+                let modifiers = self.modifiers.get();
+                self.start_slider_drag_for_press(vm, touch_target, viewport_position, PRIMARY_BUTTON, modifiers);
+            } else {
+                self.continue_slider_drag(vm, SliderMouseEvent::Move, viewport_position);
+            }
+        }
+        !is_allowed || touch_action_keeps_touch || (is_move && self.slider_drag.borrow().is_some())
     }
 
     /// Goes on with the drag, if there is one, or ends it, as a mouse event at `viewport_position` was fired.

@@ -979,6 +979,7 @@ impl Pointers {
             }
         }
 
+        let mut page_keeps_touch = false;
         if is_touch {
             let touch_event_type = if is_canceled {
                 fly_string_raw!("touchcancel")
@@ -989,11 +990,12 @@ impl Pointers {
             } else {
                 fly_string_raw!("touchmove")
             };
+            let touch_target = original_touch_target.unwrap_or(target);
             let is_allowed = self.dispatch_touch_event(
                 vm,
                 document,
                 pointer,
-                original_touch_target.unwrap_or(target),
+                touch_target,
                 touch_event_type,
                 &coordinates,
                 screen_position,
@@ -1001,6 +1003,14 @@ impl Pointers {
             if !is_allowed && !is_canceled {
                 pointer.suppress_mouse_events_and_click();
             }
+            page_keeps_touch = pointer.page_keeps_touch(
+                vm,
+                touch_target,
+                touch_event_type,
+                is_allowed,
+                movement.into(),
+                coordinates.viewport.into(),
+            );
             if !self.is_active_document(document) {
                 return EventResult::Handled;
             }
@@ -1041,7 +1051,12 @@ impl Pointers {
                 self.contacts.borrow_mut(vm).remove(&pointer_id);
             }
         }
-        EventResult::Handled
+        // The UI scrolls or zooms with the touches that the page does not keep for itself.
+        if page_keeps_touch {
+            EventResult::Cancelled
+        } else {
+            EventResult::Handled
+        }
     }
 
     fn suppress_mouse_events_of_other_touches(vm: &Vm, document: DomNode, pointer_id: i32, pointer: &Pointer) {

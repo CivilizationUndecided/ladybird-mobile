@@ -94,6 +94,12 @@ interface mixin GlobalEventHandlers {
     attribute EventHandler onwebkitanimationstart;
     attribute EventHandler onwebkittransitionend;
     attribute EventHandler onwheel;
+
+    // https://w3c.github.io/touch-events/#extensions-to-the-globaleventhandlers-mixin
+    attribute EventHandler ontouchcancel;
+    attribute EventHandler ontouchend;
+    attribute EventHandler ontouchmove;
+    attribute EventHandler ontouchstart;
 };
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#windoweventhandlers

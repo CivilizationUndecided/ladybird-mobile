@@ -368,6 +368,16 @@ pub fn middle_press_may_scroll(cx: impl OnMainThread, node: &NodeCell) -> bool {
     press_targets::middle_press_may_scroll(&main_thread, node)
 }
 
+/// See [`press_targets::touch_action_keeps_drag_from_browser`].
+pub fn touch_action_keeps_drag_from_browser(
+    cx: impl OnMainThread,
+    touched_node: &NodeCell,
+    movement: CssPixelPoint,
+) -> bool {
+    let (main_thread, touched_node) = main_thread_and_node(cx, touched_node);
+    press_targets::touch_action_keeps_drag_from_browser(&main_thread, touched_node, movement)
+}
+
 /// Whether the text at `node` has words that a dictionary lookup can find.
 pub fn has_words_to_look_up(cx: impl OnMainThread, node: &NodeCell) -> bool {
     press_targets::has_words_to_look_up(main_thread_and_node(cx, node).1)

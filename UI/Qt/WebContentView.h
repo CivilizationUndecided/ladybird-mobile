@@ -32,6 +32,7 @@
 #include <UI/Qt/PageHost.h>
 #include <UI/Qt/RemoteView.h>
 #include <UI/Qt/ScreenshotSelectionOverlay.h>
+#include <UI/Qt/TouchGestures.h>
 
 #include <LibWebCommon/Page/QueuedInputEvent.h>
 #include <QColor>
@@ -382,6 +383,8 @@ private:
     Vector<FloatingSurface> m_floating_surfaces;
     bool m_suggestions_over_page { false };
     PageOverlay* m_web_compat_report_overlay { nullptr };
+
+    TouchGestures m_touch_gestures { *this };
 
     bool handle_native_gesture_event(QNativeGestureEvent const&);
 
