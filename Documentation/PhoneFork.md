@@ -4,8 +4,8 @@ This is a fork of [Ladybird](https://github.com/LadybirdBrowser/ladybird) that m
 with a touch screen. It is made for, and tested on, a Motorola ThinkPhone running Arch Linux ARM and Plasma Mobile. It is
 not an official Ladybird build: please report problems with it here, not upstream.
 
-The changes below are a few commits on top of Ladybird's `master` branch, as of commit `e48488108f` (December 19, 2026),
-which is 2252 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
+The changes below are a few commits on top of Ladybird's `master` branch, as of commit `8c1d26a90b` (December 20, 2026),
+which is 2332 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
 the earlier version, with an interface of its own.
 
 ## What it adds
