@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::layer_plan::LayerPlanForFrame;
+use libcompositing_rust::scrolling::scroll_fling::ScrollSurface;
 use std::fmt::Write;
 
 struct JsonWriter(String);
@@ -66,7 +67,11 @@ impl ContextState {
         wheel_delta_precision: WheelDeltaPrecision,
         scroll_gesture_phase: ScrollGesturePhase,
     ) -> bool {
+        // A user who asked for less motion gets no edge that springs back.
+        let is_kept_still =
+            self.user_scrolls_jump && self.elastic_overscroll_controller.surface() == ScrollSurface::TouchScreen;
         self.presents_to_client()
+            && !is_kept_still
             && self
                 .elastic_overscroll_controller
                 .step_can_stretch(wheel_delta_precision, scroll_gesture_phase)

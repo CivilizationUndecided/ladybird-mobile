@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! Synthesizes the momentum of a touchpad flick as wheel events, for platforms that send no momentum scroll events.
+//! Synthesizes the momentum of a flick as wheel events, for platforms that send no momentum scroll events.
 
 use ak::time::MonotonicTime;
-use libcompositing_rust::scrolling::scroll_fling::{ScrollFling, ScrollFlingBooster, ScrollVelocityTracker};
+use libcompositing_rust::scrolling::scroll_fling::{
+    ScrollFling, ScrollFlingBooster, ScrollSurface, ScrollVelocityTracker,
+};
 use libcompositing_rust::scrolling::wheel_tick_120ths_from_pixel_delta;
 use libcompositing_rust::scrolling::{
     DevicePixelPoint, KeyModifier, MouseButton, MouseEvent, MouseEventType, PointerInputData, ScrollGesturePhase,
@@ -28,8 +30,17 @@ struct ActiveFling {
     position: DevicePixelPoint,
     screen_position: DevicePixelPoint,
     modifiers: KeyModifier,
+    surface: ScrollSurface,
     wheel_gesture_mark: Option<WheelGestureMark>,
     ends_on_next_step: bool,
+}
+
+pub fn surface_of_wheel_event(event: &MouseEvent) -> ScrollSurface {
+    if event.touch_scroll_velocity.is_some() {
+        ScrollSurface::TouchScreen
+    } else {
+        ScrollSurface::Touchpad
+    }
 }
 
 fn is_touchpad_step(event: &MouseEvent) -> bool {
@@ -59,13 +70,18 @@ impl ScrollFlingController {
     // Starts a fling if the gesture that the event ends was a flick.
     pub fn start_if_flicked(&mut self, gesture_end_event: &MouseEvent, now: MonotonicTime) -> bool {
         assert!(gesture_end_event.scroll_gesture_phase == ScrollGesturePhase::Ended);
-        let velocity = self.velocity_tracker.velocity_at_lift(now);
+        let surface = surface_of_wheel_event(gesture_end_event);
+        // The UI has seen a finger from when it landed, and knows best how fast it was.
+        let velocity = gesture_end_event
+            .touch_scroll_velocity
+            .or_else(|| self.velocity_tracker.velocity_at_lift(now));
         self.velocity_tracker.reset();
         let Some(velocity) = velocity else {
             return false;
         };
 
-        let Some(fling) = ScrollFling::start(self.booster.boosted_velocity(velocity, now), now) else {
+        let velocity = self.booster.boosted_velocity(velocity, surface, now);
+        let Some(fling) = ScrollFling::start(velocity, surface, now) else {
             return false;
         };
         self.active_fling = Some(ActiveFling {
@@ -73,6 +89,7 @@ impl ScrollFlingController {
             position: gesture_end_event.position,
             screen_position: gesture_end_event.screen_position,
             modifiers: gesture_end_event.modifiers,
+            surface,
             wheel_gesture_mark: gesture_end_event.wheel_gesture_mark.clone(),
             ends_on_next_step: false,
         });
@@ -81,6 +98,18 @@ impl ScrollFlingController {
 
     pub fn is_active(&self) -> bool {
         self.active_fling.is_some()
+    }
+
+    // How fast a fling moves at the time, in wheel delta units per second, if one is active.
+    pub fn velocity_at(&self, time: MonotonicTime) -> Option<FloatPoint> {
+        self.active_fling.as_ref().map(|active| active.fling.velocity_at(time))
+    }
+
+    // A finger landed on the page and stops the fling. The next flick can add the velocity of this fling.
+    pub fn end_by_touch(&mut self, now: MonotonicTime) -> Option<MouseEvent> {
+        let velocity = self.velocity_at(now)?;
+        self.booster.fling_was_interrupted(velocity, now);
+        self.end()
     }
 
     // The next momentum step of the fling, or the end of its gesture once the fling has run out or was told to end.
@@ -150,6 +179,10 @@ impl ScrollFlingController {
             wheel_gesture_mark: active.wheel_gesture_mark.clone(),
             locked_pointer_movement: None,
             ends_middle_button_scroll: false,
+            touch_scroll_velocity: match active.surface {
+                ScrollSurface::Touchpad => None,
+                ScrollSurface::TouchScreen => Some(FloatPoint::default()),
+            },
         }
     }
 }

@@ -13,6 +13,7 @@
 #include <LibWebView/ContextMenuRequest.h>
 
 #include <QHash>
+#include <QList>
 #include <QObject>
 #include <QPointF>
 #include <QTimer>
@@ -73,6 +74,8 @@ private:
     void begin_scrolling();
     void scroll_to(QPointF);
     void end_scrolling(bool may_fling);
+    void note_position_of_first_finger();
+    QPointF velocity_of_first_finger() const;
     void begin_pinch();
     void update_pinch();
     void send_pinch_step();
@@ -82,13 +85,20 @@ private:
     void send_touch(Web::MouseEvent::Type, Finger const&);
     void send_mouse(Web::MouseEvent::Type, QPointF, Web::UIEvents::MouseButton button, Web::UIEvents::MouseButton buttons, int click_count);
     void send_secondary_click(QPointF);
-    void send_wheel(QPointF position, QPointF delta, Web::ScrollGesturePhase);
+    void send_wheel(QPointF position, QPointF delta, Web::ScrollGesturePhase, QPointF lift_velocity = {});
     double distance_between_fingers() const;
     QPointF middle_of_fingers() const;
 
     WebContentView& m_view;
     State m_state { State::Idle };
     QHash<int, Finger> m_fingers;
+    struct Sample {
+        QPointF position;
+        u64 time_in_ms { 0 };
+    };
+    // Where the first finger was lately, also while the page has yet to say whether it keeps the drag.
+    QList<Sample> m_samples;
+    u64 m_event_time_in_ms { 0 };
     int m_first_finger { 0 };
     i32 m_next_pointer_id { 2 };
     i32 m_first_pointer_id { 0 };

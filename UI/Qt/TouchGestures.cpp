@@ -25,6 +25,11 @@ static constexpr double HISTORY_SWIPE_DISTANCE = 90;
 
 static constexpr int PINCH_STEP_INTERVAL_IN_MS = 6;
 
+// How fast a finger was as it lifted is told from where it was this long before.
+static constexpr u64 VELOCITY_WINDOW_IN_MS = 60;
+// A finger at rest is not reported, so one that was not heard of for this long had stopped.
+static constexpr u64 FINGER_STOPPED_AFTER_MS = 50;
+
 static double length(QPointF point)
 {
     return std::hypot(point.x(), point.y());
@@ -59,6 +64,7 @@ void TouchGestures::handle_touch_event(QTouchEvent& event)
     if (event.type() == QEvent::TouchBegin && !m_fingers.isEmpty())
         cancel();
 
+    m_event_time_in_ms = event.timestamp();
     bool moved = false;
     for (auto const& point : event.points()) {
         if (point.state() == QEventPoint::State::Pressed) {
@@ -70,12 +76,19 @@ void TouchGestures::handle_touch_event(QTouchEvent& event)
             }
         }
     }
-    if (moved)
+    if (moved) {
+        note_position_of_first_finger();
         fingers_moved();
+    }
     for (auto const& point : event.points()) {
         if (point.state() == QEventPoint::State::Released) {
-            if (auto finger = m_fingers.find(point.id()); finger != m_fingers.end())
-                finger->position = point.position();
+            if (auto finger = m_fingers.find(point.id()); finger != m_fingers.end()) {
+                // NB: A finger lifts where it was last. Only one that moved up to the end says anything new.
+                if (finger->position != point.position()) {
+                    finger->position = point.position();
+                    note_position_of_first_finger();
+                }
+            }
             finger_lifted(point.id());
         }
     }
@@ -99,6 +112,8 @@ void TouchGestures::finger_pressed(int id, QPointF position)
         m_first_pointer_id = finger.pointer_id;
         m_press_position = position;
         m_page_kept_press = false;
+        m_samples.clear();
+        note_position_of_first_finger();
         m_context_menu_position = {};
         m_state = State::Pressing;
         m_hold_timer.start();
@@ -302,10 +317,55 @@ void TouchGestures::scroll_to(QPointF position)
 
 void TouchGestures::end_scrolling(bool may_fling)
 {
-    // NB: The compositor makes a fling of the steps just before the end. A step of another phase forgets them.
-    if (!may_fling)
-        send_wheel(m_scroll_position, {}, Web::ScrollGesturePhase::Momentum);
-    send_wheel(m_scroll_position, {}, Web::ScrollGesturePhase::Ended);
+    QPointF velocity;
+    if (may_fling) {
+        velocity = -velocity_of_first_finger();
+        if (!m_scroll_axes.testFlag(Qt::Horizontal))
+            velocity.setX(0);
+        if (!m_scroll_axes.testFlag(Qt::Vertical))
+            velocity.setY(0);
+    }
+    send_wheel(m_scroll_position, {}, Web::ScrollGesturePhase::Ended, velocity);
+}
+
+void TouchGestures::note_position_of_first_finger()
+{
+    auto finger = m_fingers.constFind(m_first_finger);
+    if (finger == m_fingers.constEnd())
+        return;
+    while (m_samples.size() > 1 && m_event_time_in_ms - m_samples[1].time_in_ms > VELOCITY_WINDOW_IN_MS)
+        m_samples.removeFirst();
+    m_samples.append({ finger->position, m_event_time_in_ms });
+}
+
+// In logical pixels per second, from a straight line fitted to where the finger was, so that one late report of the
+// touch screen does not change it much.
+QPointF TouchGestures::velocity_of_first_finger() const
+{
+    if (m_samples.size() < 2 || m_event_time_in_ms - m_samples.last().time_in_ms > FINGER_STOPPED_AFTER_MS)
+        return {};
+    auto const& last = m_samples.last();
+    double count = 0;
+    double sum_t = 0;
+    double sum_tt = 0;
+    QPointF sum_p;
+    QPointF sum_tp;
+    for (auto const& sample : m_samples) {
+        // NB: The oldest sample can be from before a pause.
+        if (last.time_in_ms - sample.time_in_ms > VELOCITY_WINDOW_IN_MS)
+            continue;
+        auto t = -static_cast<double>(last.time_in_ms - sample.time_in_ms) / 1000;
+        auto p = sample.position - last.position;
+        count += 1;
+        sum_t += t;
+        sum_tt += t * t;
+        sum_p += p;
+        sum_tp += p * t;
+    }
+    auto determinant = count * sum_tt - sum_t * sum_t;
+    if (count < 2 || determinant <= 0)
+        return {};
+    return (sum_tp * count - sum_p * sum_t) / determinant;
 }
 
 double TouchGestures::distance_between_fingers() const
@@ -449,7 +509,7 @@ void TouchGestures::send_secondary_click(QPointF position)
     send_mouse(Web::MouseEvent::Type::MouseUp, position, Web::UIEvents::MouseButton::Secondary, Web::UIEvents::MouseButton::None, 1);
 }
 
-void TouchGestures::send_wheel(QPointF position, QPointF delta, Web::ScrollGesturePhase phase)
+void TouchGestures::send_wheel(QPointF position, QPointF delta, Web::ScrollGesturePhase phase, QPointF lift_velocity)
 {
     auto screen_position = m_view.mapToGlobal(position) * m_view.device_pixel_ratio();
     position *= m_view.device_pixel_ratio();
@@ -463,6 +523,7 @@ void TouchGestures::send_wheel(QPointF position, QPointF delta, Web::ScrollGestu
     event.wheel_tick_120ths_y = Web::wheel_tick_120ths_from_pixel_delta(delta.y(), Web::WheelDeltaPrecision::Precise);
     event.wheel_delta_precision = Web::WheelDeltaPrecision::Precise;
     event.scroll_gesture_phase = phase;
+    event.touch_scroll_velocity = Gfx::FloatPoint { static_cast<float>(lift_velocity.x()), static_cast<float>(lift_velocity.y()) };
     m_view.enqueue_input_event(AK::move(event));
 }
 

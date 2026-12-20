@@ -134,7 +134,11 @@ impl CompositorCore {
             if event.button == MouseButton::Primary {
                 context.borrow_mut().note_press_of_primary_button(event.id);
             }
-            let end_event = context.borrow_mut().end_scroll_fling();
+            let end_event = if is_touch {
+                context.borrow_mut().end_scroll_fling_by_touch(now)
+            } else {
+                context.borrow_mut().end_scroll_fling()
+            };
             let stopped_fling = end_event.is_some();
             self.dispatch_scroll_fling_step(context_id, context, end_event, now);
             touch_stopped_fling = stopped_fling && is_touch;

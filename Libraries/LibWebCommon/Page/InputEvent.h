@@ -206,6 +206,9 @@ struct WEBCOMMON_API MouseEvent {
     // release of a button, which the page still hears of.
     Optional<Gfx::FloatPoint> locked_pointer_movement {};
     bool ends_middle_button_scroll { false };
+    // Every wheel event that a finger on a touch screen makes has one. It is zero until the finger lifts: the end of the
+    // gesture tells how fast the finger was then, in wheel delta units per second.
+    Optional<Gfx::FloatPoint> touch_scroll_velocity {};
 };
 
 struct WEBCOMMON_API PinchEvent {

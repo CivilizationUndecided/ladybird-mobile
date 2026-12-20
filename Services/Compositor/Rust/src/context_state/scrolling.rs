@@ -246,7 +246,17 @@ impl ContextState {
             {
                 // Momentum that carries a scroller into its edge bounces it: the velocity it arrives with takes the
                 // rebound out past the edge before the rebound brings it back.
-                self.elastic_overscroll_controller.release_held_by_fingers(now);
+                match self.scroll_fling_controller.velocity_at(now) {
+                    Some(velocity) => {
+                        let velocity = self.velocity_in_stretch_pixels(velocity);
+                        self.elastic_overscroll_controller.bounce(
+                            latched_node.as_ref().unwrap().stable_node_id,
+                            velocity,
+                            now,
+                        );
+                    }
+                    None => self.elastic_overscroll_controller.release_held_by_fingers(now),
+                }
                 self.wheel_gesture_routing
                     .set_momentum_of_latched_gesture_has_sprung_scroller_back(true);
             }
@@ -1429,6 +1439,126 @@ mod tests {
         assert!(test.context.async_scroll_tree.cached_viewport_rects_are_stale());
     }
 
+    fn finger_step(delta: f64, phase: ScrollGesturePhase, lift_velocity: f32) -> MouseEvent {
+        MouseEvent {
+            r#type: MouseEventType::MouseWheel,
+            position: DevicePixelPoint { x: 50, y: 50 },
+            screen_position: DevicePixelPoint { x: 50, y: 50 },
+            button: MouseButton::None,
+            buttons: MouseButton::None,
+            modifiers: KeyModifier::Mod_None,
+            wheel_delta_x: 0.0,
+            wheel_delta_y: delta,
+            wheel_tick_120ths_x: 0.0,
+            wheel_tick_120ths_y: delta,
+            wheel_delta_precision: WheelDeltaPrecision::Precise,
+            scroll_gesture_phase: phase,
+            click_count: 0,
+            async_scroll_performed_default_action: false,
+            id: 1,
+            scrollbar_dragged_by_compositor: None,
+            pointer_data: PointerInputData { properties: None },
+            wheel_gesture_mark: None,
+            locked_pointer_movement: None,
+            ends_middle_button_scroll: false,
+            touch_scroll_velocity: Some(FloatPoint {
+                x: 0.0,
+                y: lift_velocity,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_flick_of_a_finger_glides_to_the_edge_and_bounces_there() {
+        let mut test = WheelTest::new(AsyncScrollNodeKind::Element);
+        let scroller = scroller_of_kind(AsyncScrollNodeKind::Element);
+        let mut node = *test
+            .context
+            .async_scroll_tree
+            .scroll_node_for_index(test.node_index)
+            .unwrap();
+        node.shows_overscroll_effect_vertically = true;
+        test.context.async_scroll_tree.set_state(AsyncScrollingState {
+            document_id: Some(UniqueNodeId(1)),
+            scroll_nodes: vec![node],
+            ..Default::default()
+        });
+        let frame = Duration::from_milliseconds(8);
+        let mut now = MonotonicTime::now();
+        let scroll = |test: &mut WheelTest, event: &MouseEvent, now| {
+            test.context.perform_wheel_scroll_of_node(
+                test.node_index,
+                FloatPoint {
+                    x: 0.0,
+                    y: event.wheel_delta_y as f32,
+                },
+                event.wheel_delta_precision,
+                event.scroll_gesture_phase,
+                AsyncScrollOperationTracking::No,
+                ScrollChaining::None,
+                VisualViewportPanning::No,
+                now,
+            );
+        };
+
+        let first = finger_step(20.0, ScrollGesturePhase::Ongoing, 0.0);
+        test.context.note_wheel_event_from_ui(&first, now);
+        let gesture_id = test.context.wheel_gesture_id();
+        test.context
+            .wheel_gesture_routing
+            .latch(scroller, ScrollGesturePhase::Ongoing, gesture_id);
+        scroll(&mut test, &first, now);
+
+        // One step is enough for a fling, as the end of the gesture tells how fast the finger was.
+        let end = finger_step(0.0, ScrollGesturePhase::Ended, 4000.0);
+        test.context.note_wheel_event_from_ui(&end, now);
+        assert!(test.context.start_scroll_fling_if_flicked(&end, now));
+
+        let mut largest_stretch = 0.0_f32;
+        let mut frames_to_the_edge = None;
+        for frame_number in 0..250 {
+            now += frame;
+            if let Some(event) = test.context.take_scroll_fling_step(now)
+                && event.scroll_gesture_phase == ScrollGesturePhase::Momentum
+            {
+                scroll(&mut test, &event, now);
+            }
+            test.context.advance_elastic_overscroll_rebounds(now);
+            let stretch = test.context.elastic_overscroll_controller.stretch_of(scroller).y;
+            assert!(stretch >= 0.0, "the bounce goes past the edge and not away from it");
+            if stretch > 0.0 {
+                frames_to_the_edge.get_or_insert(frame_number);
+                assert_eq!(test.offset().y, 1000.0);
+            }
+            largest_stretch = largest_stretch.max(stretch);
+        }
+        // 980 pixels at 4000 a second, slowing down, take about a third of a second.
+        assert!(
+            (35..45).contains(&frames_to_the_edge.unwrap()),
+            "{frames_to_the_edge:?}"
+        );
+        // About a fifth of a scrollport of 100 at most.
+        assert!((15.0..=24.0).contains(&largest_stretch), "{largest_stretch}");
+        assert!(!test.context.elastic_overscroll_controller.has_rebound());
+
+        // A resting finger that lifts starts nothing, and a pull that it holds springs back.
+        let pull = finger_step(60.0, ScrollGesturePhase::Ongoing, 0.0);
+        test.context.end_scroll_fling();
+        test.context.note_wheel_event_from_ui(&pull, now);
+        let gesture_id = test.context.wheel_gesture_id();
+        test.context
+            .wheel_gesture_routing
+            .latch(scroller, ScrollGesturePhase::Ongoing, gesture_id);
+        scroll(&mut test, &pull, now);
+        let held = test.context.elastic_overscroll_controller.stretch_of(scroller).y;
+        assert!((20.0..30.0).contains(&held), "{held}");
+        let end = finger_step(0.0, ScrollGesturePhase::Ended, 0.0);
+        test.context.note_wheel_event_from_ui(&end, now);
+        assert!(!test.context.start_scroll_fling_if_flicked(&end, now));
+        test.context.end_wheel_gesture_stretch(now);
+        assert!(test.context.elastic_overscroll_controller.has_rebound());
+    }
+
     fn scroll_key_down(key: KeyCode) -> KeyEvent {
         KeyEvent {
             r#type: KeyEventType::KeyDown,
@@ -1692,6 +1822,7 @@ mod tests {
                 wheel_gesture_mark: None,
                 locked_pointer_movement: None,
                 ends_middle_button_scroll: false,
+                touch_scroll_velocity: None,
             },
             FloatPoint { x: 95.0, y: 10.0 },
             now,
@@ -1756,6 +1887,7 @@ mod tests {
                 wheel_gesture_mark: None,
                 locked_pointer_movement: None,
                 ends_middle_button_scroll: false,
+                touch_scroll_velocity: None,
             };
             let now = MonotonicTime::from_nanoseconds(1_000_000_000);
             let hovered = test.context.handle_mouse_event_from_containing_context(
@@ -1833,6 +1965,7 @@ mod tests {
                 wheel_gesture_mark: None,
                 locked_pointer_movement: None,
                 ends_middle_button_scroll: false,
+                touch_scroll_velocity: None,
             };
             let now = MonotonicTime::from_nanoseconds(1_000_000_000);
             let hovered = test.context.handle_mouse_event_from_containing_context(

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! The momentum of a touchpad flick: its velocity as the fingers lift, and how it decays.
+//! The momentum of a flick on a touchpad or touch screen: its velocity as the fingers lift, and how it decays.
 
 // Velocities are in wheel delta units per second. Displacements are in wheel delta units.
 
@@ -31,6 +31,21 @@ const MAXIMUM_FLING_SPEED: f64 = 20000.0;
 const MINIMUM_BOOSTED_FLING_SPEED: f64 = 350.0;
 const MINIMUM_BOOSTING_FLICK_SPEED: f64 = 150.0;
 const MAXIMUM_BOOST_DELAY: Duration = Duration::from_milliseconds(500);
+// A finger that only rests on a moving page to slow it down lifts at some speed too, which must not send it off again.
+const MINIMUM_BOOSTING_TOUCH_FLICK_SPEED: f64 = 300.0;
+
+// Content flicked by a finger keeps 0.998 of its speed per millisecond, as on an iPhone: it glides for longer than
+// after a flick on a touchpad, where the hand is not on what moves.
+const TOUCH_FLING_TIME_CONSTANT_IN_SECONDS: f64 = 0.4995;
+const MINIMUM_TOUCH_FLING_SPEED: f64 = 10.0;
+
+/// What the fingers that scroll are on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollSurface {
+    #[default]
+    Touchpad,
+    TouchScreen,
+}
 
 #[derive(Default)]
 pub struct ScrollVelocityTracker {
@@ -42,12 +57,14 @@ struct Step {
     time: MonotonicTime,
 }
 
-/// Continues to scroll after a touchpad flick, for platforms that do not send momentum scroll events.
-/// The speed decreases by the same fraction per frame as a momentum smooth scroll.
+/// Continues to scroll after a flick, for platforms that do not send momentum scroll events.
+/// After a touchpad flick, the speed decreases by the same fraction per frame as a momentum smooth scroll.
 /// MomentumFlingEstimator uses this decrease to find where the scroll stops.
 pub struct ScrollFling {
     initial_velocity: FloatPoint,
     initial_speed: f64,
+    time_constant: f64,
+    minimum_speed: f64,
     started_at: MonotonicTime,
     last_step_elapsed_seconds: f64,
     last_step_decay: f64,
@@ -137,14 +154,23 @@ impl ScrollVelocityTracker {
 }
 
 impl ScrollFling {
-    pub fn start(velocity: FloatPoint, now: MonotonicTime) -> Option<Self> {
+    pub fn start(velocity: FloatPoint, surface: ScrollSurface, now: MonotonicTime) -> Option<Self> {
         if speed_of(velocity) < MINIMUM_FLING_START_SPEED {
             return None;
         }
         let initial_velocity = with_speed_capped(velocity);
+        let (time_constant, minimum_speed) = match surface {
+            ScrollSurface::Touchpad => (
+                MOMENTUM_FRAME_DURATION_IN_SECONDS / -math::log(MOMENTUM_DISTANCE_SHARE_PER_FRAME),
+                MINIMUM_FLING_SPEED,
+            ),
+            ScrollSurface::TouchScreen => (TOUCH_FLING_TIME_CONSTANT_IN_SECONDS, MINIMUM_TOUCH_FLING_SPEED),
+        };
         Some(Self {
             initial_velocity,
             initial_speed: speed_of(initial_velocity),
+            time_constant,
+            minimum_speed,
             started_at: now,
             last_step_elapsed_seconds: 0.0,
             last_step_decay: 1.0,
@@ -154,10 +180,7 @@ impl ScrollFling {
 
     /// The fraction of the initial speed that remains after the given time.
     fn decay_at(&self, elapsed_seconds: f64) -> f64 {
-        math::pow(
-            MOMENTUM_DISTANCE_SHARE_PER_FRAME,
-            elapsed_seconds / MOMENTUM_FRAME_DURATION_IN_SECONDS,
-        )
+        math::exp(-elapsed_seconds / self.time_constant)
     }
 
     pub fn velocity_at(&self, time: MonotonicTime) -> FloatPoint {
@@ -182,14 +205,13 @@ impl ScrollFling {
         }
 
         // If v(t) = v0 * decay(t), the distance at time t is v0 * time_constant * (1 - decay(t)).
-        let time_constant = MOMENTUM_FRAME_DURATION_IN_SECONDS / -math::log(MOMENTUM_DISTANCE_SHARE_PER_FRAME);
         let decay = self.decay_at(elapsed_seconds);
         let displacement = self
             .initial_velocity
-            .scaled((time_constant * (self.last_step_decay - decay)) as f32);
+            .scaled((self.time_constant * (self.last_step_decay - decay)) as f32);
         self.last_step_elapsed_seconds = elapsed_seconds;
         self.last_step_decay = decay;
-        if self.initial_speed * decay < MINIMUM_FLING_SPEED || elapsed_seconds >= MAXIMUM_MOMENTUM_DURATION_IN_SECONDS {
+        if self.initial_speed * decay < self.minimum_speed || elapsed_seconds >= MAXIMUM_MOMENTUM_DURATION_IN_SECONDS {
             self.finished = true;
         }
         Some(displacement)
@@ -208,14 +230,18 @@ impl ScrollFlingBooster {
         });
     }
 
-    pub fn boosted_velocity(&mut self, velocity: FloatPoint, now: MonotonicTime) -> FloatPoint {
+    pub fn boosted_velocity(&mut self, velocity: FloatPoint, surface: ScrollSurface, now: MonotonicTime) -> FloatPoint {
         let Some(interrupted_fling) = self.interrupted_fling.take() else {
             return velocity;
         };
         if now - interrupted_fling.interrupted_at > MAXIMUM_BOOST_DELAY {
             return velocity;
         }
-        if speed_of(velocity) < MINIMUM_BOOSTING_FLICK_SPEED {
+        let minimum_speed = match surface {
+            ScrollSurface::Touchpad => MINIMUM_BOOSTING_FLICK_SPEED,
+            ScrollSurface::TouchScreen => MINIMUM_BOOSTING_TOUCH_FLICK_SPEED,
+        };
+        if speed_of(velocity) < minimum_speed {
             return velocity;
         }
         let direction_agreement = velocity.x * interrupted_fling.velocity.x + velocity.y * interrupted_fling.velocity.y;
@@ -227,5 +253,58 @@ impl ScrollFlingBooster {
 
     pub fn reset(&mut self) {
         self.interrupted_fling = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: Duration = Duration::from_milliseconds(8);
+
+    fn glide(speed: f32, surface: ScrollSurface) -> (f32, u64) {
+        let start = MonotonicTime::now();
+        let mut fling = ScrollFling::start(FloatPoint { x: 0.0, y: speed }, surface, start).unwrap();
+        let (mut distance, mut frames, mut previous, mut now) = (0.0, 0, f32::MAX, start);
+        loop {
+            now += FRAME;
+            let Some(step) = fling.step(now) else { break };
+            assert!(step.y <= previous, "a fling never speeds up");
+            previous = step.y;
+            distance += step.y;
+            frames += 1;
+        }
+        (distance, frames * 8)
+    }
+
+    #[test]
+    fn touch_fling_glides_as_on_an_iphone() {
+        // With 0.998 of the speed left each millisecond, content goes about half its speed per second.
+        let (distance, milliseconds) = glide(2000.0, ScrollSurface::TouchScreen);
+        assert!((distance - 994.0).abs() < 8.0, "{distance}");
+        assert!((2500..2800).contains(&milliseconds), "{milliseconds}");
+    }
+
+    #[test]
+    fn touchpad_fling_is_unchanged() {
+        let (distance, _) = glide(2000.0, ScrollSurface::Touchpad);
+        assert!((distance - 380.0).abs() < 8.0, "{distance}");
+    }
+
+    #[test]
+    fn flicks_in_a_row_add_up_but_a_resting_finger_does_not() {
+        let now = MonotonicTime::now();
+        let up = |y| FloatPoint { x: 0.0, y };
+        let boosted = |velocity, surface| {
+            let mut booster = ScrollFlingBooster::default();
+            booster.fling_was_interrupted(up(1500.0), now);
+            booster
+                .boosted_velocity(up(velocity), surface, now + Duration::from_milliseconds(150))
+                .y
+        };
+        assert_eq!(boosted(2000.0, ScrollSurface::TouchScreen), 3500.0);
+        assert_eq!(boosted(200.0, ScrollSurface::TouchScreen), 200.0);
+        assert_eq!(boosted(-2000.0, ScrollSurface::TouchScreen), -2000.0);
+        assert_eq!(boosted(200.0, ScrollSurface::Touchpad), 1700.0);
     }
 }

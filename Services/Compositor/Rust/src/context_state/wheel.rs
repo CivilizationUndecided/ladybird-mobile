@@ -195,8 +195,16 @@ impl ContextState {
         } else {
             self.last_reported_scroll_momentum_step = None;
         }
+        self.elastic_overscroll_controller
+            .set_surface(crate::scroll_fling_controller::surface_of_wheel_event(event));
+        if phase == ScrollGesturePhase::Ended
+            && let Some(velocity) = event.touch_scroll_velocity
+        {
+            let velocity = self.velocity_in_stretch_pixels(velocity);
+            self.elastic_overscroll_controller.note_touch_lift(velocity);
+        }
         // A stretch is released with the velocity of the steps as they arrived from the UI, not as they were scrolled.
-        // Fling steps are not timed here, which leaves them out of the velocity; no platform both flings and stretches.
+        // Fling steps are not timed here, which leaves them out of the velocity; the fling knows its own.
         if self.wheel_step_can_stretch_elastically(event.wheel_delta_precision, phase) {
             let delta = wheel_delta_in_css_pixels(event)
                 .scaled(self.async_scroll_tree.device_pixels_per_css_pixel() as f32)
@@ -204,6 +212,13 @@ impl ContextState {
             self.elastic_overscroll_controller.note_step_from_ui(delta, now);
         }
         noted
+    }
+
+    /// Takes a velocity in wheel delta units to the pixels that stretches are in.
+    pub(super) fn velocity_in_stretch_pixels(&self, velocity: FloatPoint) -> FloatPoint {
+        velocity
+            .scaled(self.async_scroll_tree.device_pixels_per_css_pixel() as f32)
+            .scaled(1.0 / self.scene.visual_viewport_magnification())
     }
 
     /// Takes note of a wheel event that the main thread has and the UI did not send here, as the UI's events are noted.
@@ -286,6 +301,11 @@ impl ContextState {
     }
     pub fn end_scroll_fling(&mut self) -> Option<MouseEvent> {
         self.scroll_fling_controller.end()
+    }
+
+    /// A finger that lands on the page stops the fling.
+    pub fn end_scroll_fling_by_touch(&mut self, now: MonotonicTime) -> Option<MouseEvent> {
+        self.scroll_fling_controller.end_by_touch(now)
     }
 
     pub fn scroll_for_fling_step(

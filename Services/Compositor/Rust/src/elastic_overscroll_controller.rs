@@ -6,7 +6,7 @@
 
 use ak::time::MonotonicTime;
 use libcompositing_rust::scrolling::elastic_overscroll::ElasticOverscroll;
-use libcompositing_rust::scrolling::scroll_fling::ScrollVelocityTracker;
+use libcompositing_rust::scrolling::scroll_fling::{ScrollSurface, ScrollVelocityTracker};
 use libcompositing_rust::scrolling::{
     AsyncScrollNode, AsyncScrollNodeStableID, AsyncScrollTree, ScrollGesturePhase, ScrollStateSnapshot,
     WheelDeltaPrecision,
@@ -18,6 +18,9 @@ pub struct ElasticOverscrollController {
     enabled: bool,
     active_overscrolls: Vec<ActiveOverscroll>,
     step_velocity_tracker: ScrollVelocityTracker,
+    surface: ScrollSurface,
+    // How fast a finger on a touch screen was as it lifted, which the UI tells.
+    touch_lift_velocity: Option<FloatPoint>,
 }
 
 // A scroller that a touchpad gesture holds past an edge of its scroll range, or that is springing back from there.
@@ -35,15 +38,29 @@ impl ElasticOverscrollController {
         }
     }
 
+    // What the fingers of the gesture are on. The lift of one from a touch screen is always reported, so content follows
+    // it past an edge on every platform.
+    pub fn set_surface(&mut self, surface: ScrollSurface) {
+        self.surface = surface;
+    }
+
+    pub fn surface(&self) -> ScrollSurface {
+        self.surface
+    }
+
+    pub fn note_touch_lift(&mut self, velocity: FloatPoint) {
+        self.touch_lift_velocity = Some(velocity);
+    }
+
     pub fn step_can_stretch(
         &self,
         wheel_delta_precision: WheelDeltaPrecision,
         scroll_gesture_phase: ScrollGesturePhase,
     ) -> bool {
-        if !self.enabled {
+        if !self.enabled && self.surface != ScrollSurface::TouchScreen {
             return false;
         }
-        // Only a touchpad gesture says when the fingers lift, which is when a stretch has to spring back.
+        // Only a gesture of fingers says when the fingers lift, which is when a stretch has to spring back.
         if wheel_delta_precision != WheelDeltaPrecision::Precise {
             return false;
         }
@@ -151,7 +168,7 @@ impl ElasticOverscrollController {
                 }
                 self.active_overscrolls.push(ActiveOverscroll {
                     stable_node_id: node.stable_node_id,
-                    overscroll: ElasticOverscroll::new(scrollport_size, visual_viewport_magnification),
+                    overscroll: ElasticOverscroll::new(self.surface, scrollport_size, visual_viewport_magnification),
                 });
                 self.active_overscrolls.last_mut().unwrap()
             }
@@ -161,9 +178,20 @@ impl ElasticOverscrollController {
     }
 
     pub fn release_held_by_fingers(&mut self, now: MonotonicTime) {
-        let velocity = self.step_velocity_tracker.velocity_at_lift(now).unwrap_or_default();
+        let velocity = self
+            .touch_lift_velocity
+            .take()
+            .or_else(|| self.step_velocity_tracker.velocity_at_lift(now))
+            .unwrap_or_default();
         for active in &mut self.active_overscrolls {
-            active.overscroll.release(velocity, now);
+            active.overscroll.release_by_fingers(velocity, now);
+        }
+    }
+
+    // The momentum that carried the scroller into its edge was this fast there.
+    pub fn bounce(&mut self, stable_node_id: AsyncScrollNodeStableID, velocity: FloatPoint, now: MonotonicTime) {
+        if let Some(active) = self.active_overscroll_of(stable_node_id) {
+            active.overscroll.bounce(velocity, now);
         }
     }
 
@@ -188,11 +216,13 @@ impl ElasticOverscrollController {
     pub fn end_gesture(&mut self, now: MonotonicTime) {
         self.release_held_by_fingers(now);
         self.step_velocity_tracker.reset();
+        self.touch_lift_velocity = None;
     }
 
     pub fn forget(&mut self) {
         self.active_overscrolls.clear();
         self.step_velocity_tracker.reset();
+        self.touch_lift_velocity = None;
     }
 
     pub fn did_install_scrolling_state(&mut self, async_scroll_tree: &AsyncScrollTree) {

@@ -12,6 +12,7 @@ the earlier version, with an interface of its own.
 
 - **Touch** (`UI/Qt/TouchGestures.cpp`): tap to click, drag and flick to scroll, two fingers to zoom and move the page,
   and a drag from the left or right edge to go back or forward. A touch that stops a flick does not click.
+  A flicked page glides as on an iPhone, faster after another flick, and stretches and springs back at its edges.
 - **Holding a finger**: on text, selects the word, and more of them as the finger moves, then offers to copy, cut, paste
   and select all. On a link, an image or a video, opens its menu.
 - **Pages that handle touch themselves**, such as maps, keep their drags, through `preventDefault()` or `touch-action`.
