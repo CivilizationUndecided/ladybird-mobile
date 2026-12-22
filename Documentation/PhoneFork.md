@@ -4,8 +4,7 @@ This is a fork of [Ladybird](https://github.com/LadybirdBrowser/ladybird) that m
 with a touch screen. It is made for, and tested on, a Motorola ThinkPhone running Arch Linux ARM and Plasma Mobile. It is
 not an official Ladybird build: please report problems with it here, not upstream.
 
-The changes below are a few commits on top of Ladybird's `master` branch, as of commit `4ef48ef4fc` (December 21, 2026),
-which is 2753 commits after the release 2026.51.1 that the fork was based on before. The branch `metro-archive` keeps
+The changes below are a few commits on top of Ladybird's `master` branch, as of commit `0f48b68bb6` (December 21, 2026). The branch `metro-archive` keeps
 the earlier version, with an interface of its own.
 
 ## What it adds
@@ -28,6 +27,13 @@ the earlier version, with an interface of its own.
 - **Pages load faster**: while a page loads, the browser asks Linux for fast cores at high clocks
   (`Libraries/LibWebView/LoadBoost.cpp`), for 6 seconds at most. This needs a kernel with `CONFIG_UCLAMP_TASK`.
   `LADYBIRD_LOAD_BOOST=0` in the environment turns it off.
+- **A phone's layout** (`UI/Qt/PhoneBar.cpp`): the address field is at the bottom, above a row of buttons to go back, share,
+  open a tab, list the tabs and open the menu. Holding a button offers more. Sliding along the address field goes to the
+  next tab. The row reaches down to the edge of the screen, under the line that the phone's shell draws there
+  (`PhoneBar::fit_to_window`), when the shell gives the window that much room.
+- **Pulling a page down** from its top loads it again (`UI/Qt/PullToRefresh.cpp`). The compositor says when a finger pulls
+  with nothing further up to scroll to, so a list within the page that can still scroll does not count.
+- **Popovers fit the screen**: those of extensions, the downloads, the list of tabs, the find bar and the prompts.
 - **The interface**: taller menu rows, lists that scroll by touch, no feedback button in the toolbar (the
   settings can show it), and no window buttons in a maximized window.
 
@@ -74,5 +80,7 @@ These parts are easy to lose without an error:
 - The V4L2 decoder is a platform feature, `v4l2_video`, whose number `Libraries/LibMediaCodecs` repeats. Its device file has
   to be in the list that `Services/VideoDecoderServer/SandboxLinux.cpp` gives to Landlock, or it fails to open and video
   falls back to software without an error.
+- `on_pull_past_top` goes from the compositor through the Hub to the window. A new callback of a view needs a message in
+  `Services/Hub/HubClient.ipc` and a line in `Services/Hub/View.cpp`, or the window never hears of it.
 - Touches, unlike the mouse, reach `on_finish_handling_mouse_event` only because of the fork, which is how the page says
   that it keeps a drag for itself.
