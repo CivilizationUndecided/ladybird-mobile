@@ -12,6 +12,7 @@
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebView/ContextMenuRequest.h>
 
+#include <QPointer>
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -22,6 +23,7 @@ class QTouchEvent;
 
 namespace Ladybird {
 
+class PullToRefresh;
 class WebContentView;
 
 // What fingers on a touch screen do to a page: A tap clicks, a drag scrolls, two fingers zoom, and a finger held still
@@ -33,6 +35,8 @@ public:
     explicit TouchGestures(WebContentView&);
 
     void handle_touch_event(QTouchEvent&);
+    // A drag that starts at the top of the page and goes on down reloads it.
+    void page_is_pulled_past_its_top();
     void did_finish_handling_mouse_event(Web::MouseEvent const&, Web::EventResult);
 
     // Whether the event lifts the finger of a tap, and not of a drag that the page kept for itself.
@@ -112,6 +116,13 @@ private:
     bool m_pinch_has_zoomed { false };
     QPointF m_last_selection_position;
     Optional<QPointF> m_context_menu_position;
+    enum class Pull : u8 {
+        NotYet,
+        Refused,
+        Active,
+    };
+    Pull m_pull { Pull::NotYet };
+    QPointer<PullToRefresh> m_pull_to_refresh;
     QTimer m_hold_timer;
     QTimer m_page_answer_timer;
     QTimer m_pinch_timer;

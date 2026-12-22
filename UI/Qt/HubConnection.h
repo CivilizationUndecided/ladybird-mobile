@@ -211,6 +211,7 @@ private:
     virtual void view_input_method_state_change(u64 view_id) override;
     virtual void view_enter_tooltip_area(u64 view_id, ByteString tooltip) override;
     virtual void view_leave_tooltip_area(u64 view_id) override;
+    virtual void view_pull_past_top(u64 view_id) override;
     virtual void view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) override;
     virtual void view_request_alert(u64 view_id, URL::Origin origin, Utf16String message, IPC::Reply<> reply) override;
     virtual void view_request_confirm(u64 view_id, URL::Origin origin, Utf16String message, IPC::Reply<bool> reply) override;

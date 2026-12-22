@@ -584,6 +584,7 @@ endpoint HubClient
     view_input_method_state_change(u64 view_id) =|
     view_enter_tooltip_area(u64 view_id, ByteString tooltip) =|
     view_leave_tooltip_area(u64 view_id) =|
+    view_pull_past_top(u64 view_id) =|
     view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) =|
     view_request_alert(u64 view_id, URL::Origin origin, Utf16String message) => async ()
     view_request_confirm(u64 view_id, URL::Origin origin, Utf16String message) => async (bool accepted)

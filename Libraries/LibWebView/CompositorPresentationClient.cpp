@@ -95,6 +95,12 @@ void CompositorPresentationClient::did_consume_input_event(Web::CompositorContex
         page->did_consume_input_event_in_compositor(event_id);
 }
 
+void CompositorPresentationClient::did_pull_page_past_its_top(Web::CompositorContextId context_id)
+{
+    if (auto* page = page_for_compositor_context_id(context_id))
+        page->did_pull_past_top();
+}
+
 void CompositorPresentationClient::did_update_compositor_layers(Web::CompositorContextId context_id, Compositing::CompositorLayersDescription layers)
 {
     if (auto* page = page_for_compositor_context_id(context_id))

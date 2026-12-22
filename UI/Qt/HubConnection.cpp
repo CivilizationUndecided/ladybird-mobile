@@ -1151,6 +1151,12 @@ void HubConnection::view_enter_tooltip_area(u64 view_id, ByteString tooltip)
         view->on_enter_tooltip_area(move(tooltip));
 }
 
+void HubConnection::view_pull_past_top(u64 view_id)
+{
+    if (auto* view = RemoteView::find(view_id); view && view->on_pull_past_top)
+        view->on_pull_past_top();
+}
+
 void HubConnection::view_leave_tooltip_area(u64 view_id)
 {
     if (auto* view = RemoteView::find(view_id); view && view->on_leave_tooltip_area)

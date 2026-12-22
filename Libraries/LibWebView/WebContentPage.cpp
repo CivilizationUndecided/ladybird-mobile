@@ -607,6 +607,13 @@ void WebContentPage::did_consume_input_event_in_compositor(u64 event_id)
     }
 }
 
+void WebContentPage::did_pull_past_top()
+{
+    // NB: Only the page of the tab itself reloads by it, and not one embedded in it.
+    if (displays_tab() && view().on_pull_past_top)
+        view().on_pull_past_top();
+}
+
 void WebContentPage::did_update_compositor_layers(Compositing::CompositorLayersDescription const& layers)
 {
     if (displays_tab())

@@ -448,6 +448,7 @@ void View::forward_callbacks_to_ui(bool is_tab)
     on_input_method_state_change = forward_event<Messages::HubClient::ViewInputMethodStateChange>(*this);
     on_enter_tooltip_area = forward_event<Messages::HubClient::ViewEnterTooltipArea>(*this);
     on_leave_tooltip_area = forward_event<Messages::HubClient::ViewLeaveTooltipArea>(*this);
+    on_pull_past_top = forward_event<Messages::HubClient::ViewPullPastTop>(*this);
     on_content_blocking_change = forward_event<Messages::HubClient::ViewContentBlockingChange>(*this);
     on_request_alert = [this](auto const& origin, auto const& message) {
         m_dialog_replies.cancel_all();

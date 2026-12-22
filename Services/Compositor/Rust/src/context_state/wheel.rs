@@ -303,6 +303,19 @@ impl ContextState {
         self.scroll_fling_controller.end()
     }
 
+    /// Whether a step of a finger on a touch screen pulls down a page that has nothing further up, which is what a browser
+    /// on a phone reloads the page by.
+    pub fn step_pulls_page_past_its_top(&self, event: &MouseEvent, decision: Option<InputRoutingDecision>) -> bool {
+        event.touch_scroll_velocity.is_some()
+            && event.scroll_gesture_phase == ScrollGesturePhase::Ongoing
+            && event.wheel_delta_y < 0.0
+            && (self.elastic_overscroll_controller.viewport_is_pulled_past_its_top()
+                || matches!(
+                    decision,
+                    Some(InputRoutingDecision::NoScrollTarget | InputRoutingDecision::NoScrollNode)
+                ))
+    }
+
     /// A finger that lands on the page stops the fling.
     pub fn end_scroll_fling_by_touch(&mut self, now: MonotonicTime) -> Option<MouseEvent> {
         self.scroll_fling_controller.end_by_touch(now)

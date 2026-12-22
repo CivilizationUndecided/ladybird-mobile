@@ -198,6 +198,16 @@ impl CompositorCore {
             .borrow_mut()
             .input_trace_mut()
             .record_routing_of(event.id, &result);
+        if is_wheel_event
+            && context
+                .borrow()
+                .step_pulls_page_past_its_top(&event, result.routing_decision)
+        {
+            self.host.post_to_presentation(
+                presentation_id,
+                compositor_presentation_client::messages::DidPullPagePastItsTop { context_id },
+            );
+        }
 
         // Asks for the present, publishes the scroll updates the event produced and asks for a rendering update, the last
         // two of which reach WebContent ahead of the event itself on the same connection. Those of a nested context

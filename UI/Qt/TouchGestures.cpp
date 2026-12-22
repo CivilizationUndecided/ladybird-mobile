@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/PhoneMode.h>
+#include <UI/Qt/PullToRefresh.h>
 #include <UI/Qt/TouchGestures.h>
 #include <UI/Qt/WebContentView.h>
 
@@ -22,6 +24,9 @@ static constexpr int PAGE_ANSWER_TIMEOUT_IN_MS = 120;
 // A drag from the left or right edge of the page goes back or forward.
 static constexpr double HISTORY_SWIPE_EDGE_WIDTH = 18;
 static constexpr double HISTORY_SWIPE_DISTANCE = 90;
+
+// A drag that scrolled the page to its top first does not go on to reload it.
+static constexpr double PULL_STARTS_WITHIN = 80;
 
 static constexpr int PINCH_STEP_INTERVAL_IN_MS = 6;
 
@@ -300,6 +305,7 @@ void TouchGestures::begin_scrolling()
     else if (horizontal > vertical * AXIS_LOCK_RATIO)
         m_scroll_axes = Qt::Horizontal;
     m_state = State::Scrolling;
+    m_pull = m_scroll_axes == Qt::Vertical && moved.y() > 0 && is_on_phone() ? Pull::NotYet : Pull::Refused;
     scroll_to(position);
 }
 
@@ -311,12 +317,31 @@ void TouchGestures::scroll_to(QPointF position)
     if (!m_scroll_axes.testFlag(Qt::Vertical))
         delta.setY(0);
     m_scroll_position = position;
+    if (m_pull == Pull::Active && m_pull_to_refresh)
+        m_pull_to_refresh->pull_to(position.y() - m_press_position.y());
     if (!delta.isNull())
         send_wheel(position, delta, Web::ScrollGesturePhase::Ongoing);
 }
 
+void TouchGestures::page_is_pulled_past_its_top()
+{
+    if (m_state != State::Scrolling || m_pull != Pull::NotYet)
+        return;
+    auto distance = m_scroll_position.y() - m_press_position.y();
+    if (distance > PULL_STARTS_WITHIN) {
+        m_pull = Pull::Refused;
+        return;
+    }
+    m_pull = Pull::Active;
+    if (!m_pull_to_refresh)
+        m_pull_to_refresh = new PullToRefresh(m_view);
+    m_pull_to_refresh->pull_to(distance);
+}
+
 void TouchGestures::end_scrolling(bool may_fling)
 {
+    if (exchange(m_pull, Pull::Refused) == Pull::Active && m_pull_to_refresh)
+        m_pull_to_refresh->release(may_fling);
     QPointF velocity;
     if (may_fling) {
         velocity = -velocity_of_first_finger();

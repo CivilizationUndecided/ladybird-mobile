@@ -405,6 +405,7 @@ public:
     decltype(Hub::View::on_input_method_state_change) on_input_method_state_change;
     decltype(Hub::View::on_enter_tooltip_area) on_enter_tooltip_area;
     decltype(Hub::View::on_leave_tooltip_area) on_leave_tooltip_area;
+    decltype(Hub::View::on_pull_past_top) on_pull_past_top;
     decltype(Hub::View::on_content_blocking_change) on_content_blocking_change;
     Function<void(URL::Origin, Utf16String, IPC::Reply<>)> on_request_alert;
     decltype(Hub::View::on_withdraw_dialog) on_withdraw_dialog;

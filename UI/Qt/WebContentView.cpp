@@ -446,6 +446,10 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
             show_input_panel_for_click();
     };
 
+    on_pull_past_top = [this] {
+        m_touch_gestures.page_is_pulled_past_its_top();
+    };
+
     on_enter_tooltip_area = [this](auto const& tooltip) {
         m_tooltip_text = tooltip;
     };

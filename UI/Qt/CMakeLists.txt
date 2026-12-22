@@ -88,6 +88,7 @@ add_library(ladybird_impl STATIC
     WebCompatReportReview.cpp
     WebContentView.cpp
     PhoneBar.cpp
+    PullToRefresh.cpp
     PhoneMode.cpp
     TouchGestures.cpp
     WheelInput.cpp

@@ -27,6 +27,7 @@ pub struct ElasticOverscrollController {
 // The stretch is only presented: it is in no scroll offset that the scroll tree or WebContent sees.
 struct ActiveOverscroll {
     stable_node_id: AsyncScrollNodeStableID,
+    is_viewport: bool,
     overscroll: ElasticOverscroll,
 }
 
@@ -81,6 +82,13 @@ impl ElasticOverscrollController {
         self.active_overscrolls
             .iter()
             .any(|active| active.stable_node_id == stable_node_id)
+    }
+
+    /// Whether the page itself is pulled down from its top, and not a scroller in it.
+    pub fn viewport_is_pulled_past_its_top(&self) -> bool {
+        self.active_overscrolls
+            .iter()
+            .any(|active| active.is_viewport && active.overscroll.stretch().y < 0.0)
     }
 
     pub fn stretch_of(&self, stable_node_id: AsyncScrollNodeStableID) -> FloatPoint {
@@ -168,6 +176,7 @@ impl ElasticOverscrollController {
                 }
                 self.active_overscrolls.push(ActiveOverscroll {
                     stable_node_id: node.stable_node_id,
+                    is_viewport: node.is_viewport,
                     overscroll: ElasticOverscroll::new(self.surface, scrollport_size, visual_viewport_magnification),
                 });
                 self.active_overscrolls.last_mut().unwrap()
