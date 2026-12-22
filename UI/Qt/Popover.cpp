@@ -12,6 +12,7 @@
 #include <AK/TypeCasts.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Motion.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/SystemAppearance.h>
 #include <UI/Qt/Theme.h>
@@ -63,6 +64,8 @@ namespace Ladybird {
 static constexpr int POPOVER_ANCHOR_GAP = 4;
 // NB: The popovers' shadow falls downward, so it needs less room above the card.
 static constexpr QMargins POPOVER_SHADOW_MARGINS { 60, 36, 60, 90 };
+// A phone's screen is hardly wider than the card, and Wayland keeps the whole popover on the screen, its shadow included.
+static constexpr QMargins PHONE_POPOVER_SHADOW_MARGINS { 8, 8, 8, 8 };
 
 // The style sheets of the popovers round their cards' corners this much.
 static constexpr qreal POPOVER_CARD_CORNER_RADIUS = 12;
@@ -149,7 +152,7 @@ Popover::Popover(QWidget* parent)
     setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(POPOVER_SHADOW_MARGINS);
+    layout->setContentsMargins(is_on_phone() ? PHONE_POPOVER_SHADOW_MARGINS : POPOVER_SHADOW_MARGINS);
     layout->setSpacing(0);
 
     m_card = new QFrame(this);

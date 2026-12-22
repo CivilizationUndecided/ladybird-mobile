@@ -34,6 +34,7 @@
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Motion.h>
+#include <UI/Qt/PhoneBar.h>
 #include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
@@ -49,6 +50,9 @@
 #include <UI/Qt/WheelInput.h>
 #include <UI/Qt/WindowControlButton.h>
 
+#include <QPointer>
+#include <QMenu>
+#include <QClipboard>
 #include <QAbstractButton>
 #include <QActionGroup>
 #include <QApplication>
@@ -491,6 +495,7 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     initialize_application_menu();
     initialize_ladybird_menu();
     initialize_window_context_menu();
+    initialize_phone_bar();
     update_extension_shortcuts();
     update_chrome_style();
 
@@ -738,6 +743,128 @@ void BrowserWindow::initialize_ladybird_menu()
 #endif
 
     m_tabs_container->ladybird_button().setMenu(m_ladybird_menu);
+}
+
+void BrowserWindow::phone_mode_changed()
+{
+    update_menu_bar_visibility();
+    m_tabs_container->phone_mode_changed();
+}
+
+// The menus of the phone's row of buttons open above it.
+static void show_menu_above(QMenu& menu, QWidget& button)
+{
+    for (auto* action : menu.actions())
+        action->setShortcutVisibleInContextMenu(false);
+    menu.ensurePolished();
+    auto size = menu.sizeHint();
+    auto* window = button.window();
+    auto x = clamp(button.mapTo(window, QPoint(button.width() / 2, 0)).x() - (size.width() / 2), 4, max(4, window->width() - size.width() - 4));
+    menu.exec(window->mapToGlobal(QPoint(x, max(0, button.mapTo(window, QPoint()).y() - size.height() - 4))));
+}
+
+void BrowserWindow::initialize_phone_bar()
+{
+    auto& bar = toolbar().phone_bar();
+
+    bar.on_press = [this] {
+        // NB: The buttons show while the on-screen keyboard is closed. With the focus still in the address field, a tap
+        //     would bring it up again.
+        if (m_current_tab && m_current_tab->is_loaded() && focus_is_in_location_edit_of(*this))
+            m_current_tab->view().setFocus();
+    };
+
+    bar.on_new_tab = [this] { open_new_tab(); };
+    bar.on_new_tab_held = [this](QWidget& button) {
+        auto& application = Application::the();
+        QMenu menu(this);
+        menu.addAction(application.new_tab_action());
+        menu.addAction(application.new_private_window_action());
+        menu.addAction(application.reopen_recently_closed_tab_action());
+        show_menu_above(menu, button);
+    };
+
+    bar.on_tabs = [this] { show_all_tabs(); };
+    bar.on_tabs_held = [this](QWidget& button) {
+        QMenu menu(this);
+        QObject::connect(menu.addAction("Close This Tab"), &QAction::triggered, this, [this] {
+            auto index = m_tabs_container->current_index();
+            // NB: A window closes along with its last tab.
+            if (tab_count() == 1)
+                open_new_tab();
+            request_to_close_tab(index);
+        });
+        if (tab_count() > 1) {
+            QObject::connect(menu.addAction("Close Other Tabs"), &QAction::triggered, this, [this] {
+                auto* kept = m_current_tab;
+                for (int index = tab_count() - 1; index >= 0; --index) {
+                    if (auto* tab = tab_at(index); tab != kept && !tab->is_pinned())
+                        request_to_close_tab(index);
+                }
+            });
+        }
+        menu.addAction(Application::the().reopen_recently_closed_tab_action());
+        show_menu_above(menu, button);
+    };
+
+    bar.on_slide = [this](int direction) {
+        if (direction > 0)
+            open_next_tab();
+        else
+            open_previous_tab();
+    };
+
+    bar.on_share = [this](QWidget& button) {
+        if (!m_current_tab || !m_current_tab->is_loaded())
+            return;
+        QMenu menu(this);
+        QPointer<Tab> tab = m_current_tab;
+        auto address = qstring_from_ak_string(tab->url().serialize());
+        auto title = tab->title();
+        QObject::connect(menu.addAction("Copy Link"), &QAction::triggered, this, [address] {
+            QGuiApplication::clipboard()->setText(address);
+        });
+        QObject::connect(menu.addAction("Copy Title and Link"), &QAction::triggered, this, [address, title] {
+            QGuiApplication::clipboard()->setText(title + QStringLiteral("\n") + address);
+        });
+        menu.addSeparator();
+        auto& bookmark_action = tab->view().toggle_bookmark_action();
+        QObject::connect(menu.addAction(bookmark_action.icon(), bookmark_action.toolTip()), &QAction::triggered, &bookmark_action, &QAction::trigger);
+        QObject::connect(menu.addAction("Save Page as Picture"), &QAction::triggered, this, [tab] {
+            if (tab && tab->is_loaded())
+                tab->view().take_and_save_screenshot(WebView::ViewImplementation::ScreenshotType::Full);
+        });
+        show_menu_above(menu, button);
+    };
+
+    bar.on_menu = [this](QWidget& button) {
+        auto& application = Application::the();
+        QMenu menu(this);
+        if (m_current_tab && m_current_tab->is_loaded()) {
+            menu.addAction(&m_current_tab->view().navigate_forward_action());
+            menu.addAction(application.reload_action());
+            menu.addAction(application.find_in_page_action());
+            auto* desktop_sites = menu.addAction("Desktop Sites");
+            desktop_sites->setCheckable(true);
+            desktop_sites->setChecked(application.wants_desktop_sites());
+            QObject::connect(desktop_sites, &QAction::triggered, this, [](bool checked) {
+                Application::the().set_wants_desktop_sites(checked);
+                Application::the().reload_action()->trigger();
+            });
+            menu.addSeparator();
+        }
+        auto zoom_row = MenuZoomRow(menu, *application.zoom_out_action(), *application.reset_zoom_action(), *application.zoom_in_action(), toolbar().zoom_level_action());
+        menu.addAction(&zoom_row);
+        menu.addSeparator();
+        menu.addMenu(application.bookmarks_menu());
+        menu.addMenu(application.history_menu());
+        QObject::connect(menu.addAction("Downloads"), &QAction::triggered, application.open_downloads_action(), &QAction::trigger);
+        menu.addAction(application.open_extensions_action());
+        menu.addSeparator();
+        menu.addAction(application.new_private_window_action());
+        menu.addAction(application.open_settings_action());
+        show_menu_above(menu, button);
+    };
 }
 
 enum class TabLayoutChoice : u8 {

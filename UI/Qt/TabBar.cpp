@@ -38,6 +38,8 @@
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
 #include <UI/Qt/TabBar.h>
+#include <UI/Qt/PhoneBar.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Theme.h>
 #if defined(LADYBIRD_HAS_WAYLAND_CLIENT)
 #    include <UI/Qt/WaylandWindow.h>
@@ -4059,7 +4061,7 @@ void TabWidget::set_everything_in_sidebar(bool everything_in_sidebar)
 // the window, as without.
 bool TabWidget::toolbar_is_in_sidebar() const
 {
-    if (!m_everything_in_sidebar || !m_vertical_tabs_enabled || !m_vertical_tabs_expanded)
+    if (is_on_phone() || !m_everything_in_sidebar || !m_vertical_tabs_enabled || !m_vertical_tabs_expanded)
         return false;
     // NB: While the sidebar opens or closes, the toolbar moves once its contents have faded out of where it was.
     if (toggle_moves_toolbar())
@@ -4677,6 +4679,7 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
 void TabWidget::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    update_phone_bar();
     update_tab_layout();
     slide_page_with_toggling_sidebar();
 }
@@ -4733,7 +4736,8 @@ void TabWidget::accept_tab_drop(QDropEvent* event, int index)
 
 TabLayout TabWidget::current_tab_layout() const
 {
-    if (!m_vertical_tabs_enabled)
+    // A phone shows its tabs in a list of their own.
+    if (!m_vertical_tabs_enabled || is_on_phone())
         return TabLayout::Horizontal;
     return vertical_tabs_effectively_expanded() ? TabLayout::VerticalExpanded : TabLayout::VerticalCollapsed;
 }
@@ -4929,7 +4933,7 @@ void TabWidget::rebuild_layout()
         set_window_control_button_order(*m_window_controls, window_controls_are_on_left());
     m_vertical_tabs_expanded_width = clamp(m_vertical_tabs_expanded_width, minimum_vertical_tabs_expanded_width(), VERTICAL_TABS_MAX_EXPANDED_WIDTH);
     update_toolbar_window_controls_visibility();
-    m_toolbar->set_arrangement(toolbar_is_in_sidebar() ? ToolbarArrangement::Sidebar : ToolbarArrangement::Row, window_controls_are_on_left(), SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
+    m_toolbar->set_arrangement(is_on_phone() ? ToolbarArrangement::Phone : toolbar_is_in_sidebar() ? ToolbarArrangement::Sidebar : ToolbarArrangement::Row, window_controls_are_on_left(), SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
 
     // Keep room for the All Tabs button while a picture stands in for it during a sidebar animation.
     auto all_tabs_button_size_policy = m_all_tabs_button->sizePolicy();
@@ -4980,6 +4984,17 @@ void TabWidget::rebuild_layout()
             m_main_layout->activate();
             slide_page_with_toggling_sidebar();
         }
+    } else if (is_on_phone()) {
+        // The page is at the top. The address field and the phone's buttons are below it, where a thumb reaches them.
+        rebuild_layout_for_horizontal_tabs();
+        m_toolbar_follows_page_column = false;
+        m_toolbar_placeholder->hide();
+        add_page_to_page_column();
+        m_main_layout->addWidget(m_page_column, 1);
+        m_page_column->show();
+        m_vertical_tabs_content->hide();
+        m_main_layout->addWidget(m_toolbar);
+        m_main_layout->addWidget(&m_toolbar->phone_bar());
     } else {
         rebuild_layout_for_horizontal_tabs();
         rebuild_page_column();
@@ -4995,8 +5010,25 @@ void TabWidget::rebuild_layout()
     update_tab_chrome_visibility();
     update_tab_layout();
     place_toolbar_sidebar_buttons();
+    update_phone_bar();
     m_main_layout->activate();
     place_toolbar_over_page_column();
+}
+
+void TabWidget::phone_mode_changed()
+{
+    if (m_all_tabs_popover)
+        m_all_tabs_popover->close();
+    rebuild_layout();
+}
+
+void TabWidget::update_phone_bar()
+{
+    // The on-screen keyboard takes the lower half of the window. The buttons make room for the page then.
+    static constexpr int LEAST_HEIGHT_OF_UPRIGHT_PHONE = 500;
+    auto keyboard_is_open = width() < height() ? height() < LEAST_HEIGHT_OF_UPRIGHT_PHONE : width() < LEAST_HEIGHT_OF_UPRIGHT_PHONE;
+    m_toolbar->phone_bar().setVisible(is_on_phone() && m_tab_bar_visible && !keyboard_is_open);
+    m_toolbar->phone_bar().set_tab_count(count());
 }
 
 void TabWidget::rebuild_layout_for_horizontal_tabs()
@@ -5125,6 +5157,13 @@ void TabWidget::show_all_tabs()
             if (static_cast<int>(index) < count())
                 set_current_index(static_cast<int>(index));
         };
+        m_all_tabs_popover->on_tab_closed = [this](size_t index) {
+            // NB: Closing the last tab closes the window, which on a phone is the browser. A new tab takes its place.
+            if (count() == 1)
+                Application::the().new_tab_action()->trigger();
+            if (static_cast<int>(index) < count())
+                emit tab_close_requested(static_cast<int>(index));
+        };
         m_all_tabs_popover->on_recently_closed_activated = [this](size_t index) {
             if (index < m_recently_closed_unit_ids.size())
                 Application::the().reopen_recently_closed_tab(as_if<BrowserWindow>(window()), m_recently_closed_unit_ids[index]);
@@ -5133,7 +5172,12 @@ void TabWidget::show_all_tabs()
 
     update_all_tabs_entries();
 
-    if (m_all_tabs_button->isVisible()) {
+    if (is_on_phone()) {
+        // As wide as the window, above the buttons.
+        static constexpr int SIDE_MARGIN = 8;
+        m_all_tabs_popover->adjustSize();
+        move_popover_above(*m_all_tabs_popover, *this, PopoverAlignment::Leading, QRect(SIDE_MARGIN, m_toolbar->phone_bar().y(), width() - (2 * SIDE_MARGIN), 1));
+    } else if (m_all_tabs_button->isVisible()) {
         auto button_center = m_all_tabs_button->mapTo(window(), m_all_tabs_button->rect().center());
         auto alignment = button_center.x() > window()->width() / 2 ? PopoverAlignment::Trailing : PopoverAlignment::Leading;
         if (toolbar_is_in_sidebar())
@@ -5167,6 +5211,10 @@ void TabWidget::set_tab_icon(int index, QIcon const& icon)
 //     fill it once.
 void TabWidget::update_all_tabs_entries_soon()
 {
+    Core::deferred_invoke([self = QPointer(this)] {
+        if (self)
+            self->m_toolbar->phone_bar().set_tab_count(self->count());
+    });
     if (!m_all_tabs_popover || !m_all_tabs_popover->isVisible() || m_all_tabs_entries_update_is_pending)
         return;
     m_all_tabs_entries_update_is_pending = true;
@@ -5630,7 +5678,7 @@ void TabWidget::set_extension_side_panel(ExtensionSidePanel* panel)
 
 void TabWidget::update_bookmarks_bar_visibility()
 {
-    m_bookmarks_bar->set_suppressed(bookmarks_are_in_sidebar());
+    m_bookmarks_bar->set_suppressed(bookmarks_are_in_sidebar() || is_on_phone());
 
     auto index = m_page_column_layout->indexOf(m_bookmarks_bar);
     if (m_bookmarks_bar->shows_over_page() && index != -1)
@@ -5913,7 +5961,8 @@ void TabWidget::update_tab_chrome_visibility()
 {
     auto tab_layout = m_tab_bar->tab_layout();
     auto is_horizontal = tab_layout == TabLayout::Horizontal;
-    auto show_top_row = m_tab_bar_visible && is_horizontal;
+    auto show_top_row = m_tab_bar_visible && is_horizontal && !is_on_phone();
+    update_phone_bar();
     m_tab_bar_row->setVisible(show_top_row);
     m_toolbar->setVisible(m_tab_bar_visible);
     m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);

@@ -80,6 +80,9 @@ public:
 
     // The browser moved between the phone's own screen and a monitor.
     void phone_mode_changed();
+    // Whether sites on the phone are asked for the pages, and laid out, as on a computer, for all tabs until the browser quits.
+    bool wants_desktop_sites() const { return m_wants_desktop_sites; }
+    void set_wants_desktop_sites(bool);
 
     struct BookmarkDialogResult {
         Variant<BookmarkItem::Bookmark, BookmarkItem::Folder> data;
@@ -573,6 +576,7 @@ private:
     };
     // Kept until a window shows it: on macOS, the last window can close while the system probe is still running.
     Optional<OpenSSLMismatch> m_openssl_mismatch_awaiting_window;
+    bool m_wants_desktop_sites { false };
 };
 
 Web::Clipboard::SystemClipboardItem clipboard_item_from_mime_data(QMimeData const&);

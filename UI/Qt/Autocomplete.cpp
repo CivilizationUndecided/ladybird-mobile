@@ -11,6 +11,7 @@
 #include <AK/kmalloc.h>
 #include <LibWebView/Autocomplete.h>
 #include <UI/Qt/Autocomplete.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
@@ -44,6 +45,7 @@ namespace Ladybird {
 static constexpr int LIST_PADDING = 6;
 static constexpr int FIELD_DIVIDER_HEIGHT = 1;
 static constexpr int ROW_HEIGHT = 34;
+static constexpr int TOUCH_ROW_HEIGHT = 44;
 // NB: The radius nests in the corner of the surface the rows are listed in.
 static constexpr int ROW_CORNER_RADIUS = 4;
 // NB: With the list's 3 px inset, a row's icon and title start 10 px and 36 px in from the surface's edge, on the same
@@ -220,7 +222,7 @@ public:
     {
         if (!index.isValid())
             return {};
-        auto height = ROW_HEIGHT;
+        auto height = is_on_phone() ? TOUCH_ROW_HEIGHT : ROW_HEIGHT;
         if (index.data(StartsGroupRole).toBool())
             height += GROUP_SEPARATOR_HEIGHT;
         return QSize(0, height);
@@ -496,6 +498,9 @@ int Autocomplete::list_height() const
     auto* top_window = m_anchor->window();
     auto list_top = m_anchor->mapTo(top_window, QPoint(0, m_anchor->height() + FIELD_DIVIDER_HEIGHT + LIST_PADDING)).y();
     int available_height = max(0, top_window->height() - list_top - LIST_PADDING);
+    // On a phone, the list is above the field.
+    if (is_on_phone())
+        available_height = max(0, m_anchor->mapTo(top_window, QPoint()).y() - FIELD_DIVIDER_HEIGHT - (3 * LIST_PADDING));
     return min(total_height, available_height);
 }
 

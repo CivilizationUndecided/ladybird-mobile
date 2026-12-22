@@ -32,6 +32,8 @@
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Motion.h>
 #include <UI/Qt/PerformanceMonitorWidget.h>
+#include <UI/Qt/PhoneBar.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/StringUtils.h>
@@ -856,7 +858,7 @@ private:
         painter.drawRoundedRect(QRectF(rect()), radius, radius);
 #endif
         if (m_suggestions_area)
-            painter.fillRect(QRect(FIELD_PANEL_DIVIDER_INSET, m_suggestions_area->y(), width() - (2 * FIELD_PANEL_DIVIDER_INSET), 1), Theme::panel(*this).separator_soft);
+            painter.fillRect(QRect(FIELD_PANEL_DIVIDER_INSET, m_suggestions_area->y() > 0 ? m_suggestions_area->y() : m_suggestions_area->geometry().bottom(), width() - (2 * FIELD_PANEL_DIVIDER_INSET), 1), Theme::panel(*this).separator_soft);
     }
 
     bool m_expanded { false };
@@ -879,7 +881,11 @@ static constexpr int toolbar_right_margin(bool has_custom_window_controls)
 {
     return has_custom_window_controls ? 0 : TOOLBAR_HORIZONTAL_MARGIN - TOOLBAR_LOCATION_FOCUS_RING_ROOM;
 }
-static constexpr int DOWNLOADS_POPOVER_WIDTH = 380;
+static int downloads_popover_width() { return is_on_phone() ? 344 : 380; }
+static constexpr int PHONE_TOOLBAR_HEIGHT = 52;
+static constexpr int PHONE_FIELD_HEIGHT = 40;
+static constexpr int PHONE_TOOLBAR_MARGIN = 10;
+static constexpr QSize PHONE_TOOLBAR_BUTTON_SIZE { 40, 40 };
 static constexpr size_t DOWNLOADS_POPOVER_FULLY_VISIBLE_ROWS = 3;
 static constexpr int DOWNLOAD_LINK_CLICK_GRACE_PERIOD_MS = 1000;
 
@@ -1073,7 +1079,7 @@ public:
         QObject::connect(&m_close_timer, &QTimer::timeout, this, &QWidget::close);
 
         card().setObjectName("LadybirdDownloadsPopover");
-        card().setFixedWidth(DOWNLOADS_POPOVER_WIDTH);
+        card().setFixedWidth(downloads_popover_width());
         layout()->setContentsMargins(16, 10, 16, 20);
         cast_popover_shadow(card(), 10, 4);
 
@@ -1431,6 +1437,22 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
 
     navigation_button_layout->addWidget(create_navigation_history_toolbar_button(*navigation_button_cluster, m_navigate_back_action.action(), -1));
     navigation_button_layout->addWidget(create_navigation_history_toolbar_button(*navigation_button_cluster, m_navigate_forward_action.action(), 1));
+    // NB: The phone's row has its own back button, which follows the same action.
+    m_phone_bar = new PhoneBar(m_navigate_back_action.action(), this);
+    m_phone_bar->on_back_held = [this](QWidget& button) {
+        if (!m_tab || !m_tab->is_loaded())
+            return;
+        m_history_menu_tab = m_tab;
+        QMenu menu(this);
+        populate_session_history_traversal_menu(menu, m_tab->view(), -1);
+        if (menu.isEmpty())
+            return;
+        auto* chosen = menu.exec(button.mapToGlobal(QPoint(0, -menu.sizeHint().height())));
+        if (chosen && m_history_menu_tab && m_history_menu_tab->is_loaded())
+            m_history_menu_tab->view().traverse_the_history_to_step(chosen->data().toInt());
+    };
+    m_phone_bar->hide();
+
     m_reload_button = create_toolbar_button<ReloadButton>(*navigation_button_cluster, *m_reload_action);
     m_reload_button->set_actions(*m_reload_action, *m_reload_bypassing_cache_action, *m_stop_action);
     m_reload_button->on_open_in_new_tab = [this](auto activate_tab) {
@@ -1635,6 +1657,155 @@ void WindowToolbar::lay_out_in_sidebar()
     layout()->setContentsMargins(0, 0, 0, 0);
 }
 
+class CancelEditingButton final : public QAbstractButton {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit CancelEditingButton(QWidget* parent)
+        : QAbstractButton(parent)
+    {
+        setText("Cancel");
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_StyledBackground, false);
+        auto font = this->font();
+        font.setPixelSize(15);
+        setFont(font);
+    }
+
+    virtual QSize sizeHint() const override { return { fontMetrics().horizontalAdvance(text()) + 16, PHONE_FIELD_HEIGHT }; }
+
+private:
+    virtual void paintEvent(QPaintEvent*) override
+    {
+        auto const& chrome = Theme::chrome(Theme::chrome_palette(*this));
+        QPainter painter(this);
+        painter.setPen(isDown() ? chrome.muted : chrome.text);
+        painter.drawText(rect(), Qt::AlignCenter, text());
+    }
+};
+
+// Lies over the page while the address is edited on a phone. A tap on it cancels that.
+class PageCover final : public QWidget {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit PageCover(QWidget& window)
+        : QWidget(&window)
+    {
+        hide();
+    }
+
+    Function<void()> on_press;
+
+private:
+    virtual void mousePressEvent(QMouseEvent* event) override
+    {
+        event->accept();
+        if (on_press)
+            on_press();
+    }
+
+    virtual void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Theme::chrome(Theme::chrome_palette(*this)).toolbar);
+    }
+};
+
+void WindowToolbar::update_phone_editing()
+{
+    if (!m_phone_field_buttons)
+        return;
+    auto on_phone = m_arrangement == ToolbarArrangement::Phone;
+    auto editing = on_phone && m_toolbar->isVisible() && m_location_edit && m_location_edit->is_editing_location();
+    m_phone_field_buttons->setVisible(on_phone && !editing);
+    m_cancel_editing_button->setVisible(editing);
+    if (editing) {
+        // NB: What presents the page above Qt's painting steps aside while the cover shows.
+        if (m_tab && m_tab->is_loaded())
+            m_tab->view().add_floating_surface(*m_page_cover);
+        auto& window = *m_page_cover->parentWidget();
+        m_page_cover->setGeometry(0, 0, window.width(), mapTo(&window, QPoint()).y());
+        m_page_cover->raise();
+    }
+    m_page_cover->setVisible(editing);
+}
+
+// The field takes the width that the reload button, the extensions and the downloads leave it. The other buttons are in the
+// phone's row and in its menu.
+void WindowToolbar::lay_out_on_phone()
+{
+    size_navigation_buttons(PHONE_TOOLBAR_BUTTON_SIZE, 0);
+
+    auto* toolbar_layout = new QHBoxLayout(m_toolbar);
+    toolbar_layout->setSpacing(TOOLBAR_SPACING);
+    toolbar_layout->setContentsMargins(PHONE_TOOLBAR_MARGIN - TOOLBAR_LOCATION_EDIT_MARGIN, 0, PHONE_TOOLBAR_MARGIN - TOOLBAR_LOCATION_FOCUS_RING_ROOM, 0);
+    toolbar_layout->addWidget(&field_slot(), 1);
+
+    if (!m_phone_field_buttons) {
+        m_phone_field_buttons = new QWidget(m_toolbar);
+        m_cancel_editing_button = new CancelEditingButton(m_toolbar);
+        QObject::connect(m_cancel_editing_button, &QAbstractButton::clicked, this, [this] {
+            if (m_location_edit)
+                m_location_edit->cancel_editing();
+        });
+        m_page_cover = new PageCover(*window());
+        static_cast<PageCover*>(m_page_cover)->on_press = [this] {
+            if (m_location_edit)
+                m_location_edit->cancel_editing();
+        };
+    }
+    // NB: The buttons leave this layout as another arrangement takes them into its own.
+    delete m_phone_field_buttons->layout();
+    auto* buttons_layout = new QHBoxLayout(m_phone_field_buttons);
+    buttons_layout->setContentsMargins(0, 0, 0, 0);
+    buttons_layout->setSpacing(TOOLBAR_SPACING);
+    buttons_layout->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
+    m_navigation_buttons->show();
+    buttons_layout->addWidget(m_extension_buttons_bar, 0, Qt::AlignVCenter);
+    buttons_layout->addWidget(m_extensions_button, 0, Qt::AlignVCenter);
+    buttons_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
+    if (m_feedback_button)
+        buttons_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
+    buttons_layout->addWidget(m_update_button, 0, Qt::AlignVCenter);
+
+    toolbar_layout->addWidget(m_phone_field_buttons, 0, Qt::AlignVCenter);
+    toolbar_layout->addWidget(m_cancel_editing_button, 0, Qt::AlignVCenter);
+    m_phone_field_buttons->show();
+    m_cancel_editing_button->hide();
+
+    m_sidebar_slot->hide();
+    m_trailing_sidebar_slot->hide();
+    m_window_controls->hide();
+    m_window_controls_separator->hide();
+
+    m_toolbar->setFixedHeight(PHONE_TOOLBAR_HEIGHT);
+    host_field_in_panel();
+    layout()->setContentsMargins(0, 0, 0, 0);
+}
+
+// On a phone, only the reload button is beside the field.
+void WindowToolbar::show_navigation_buttons_for_arrangement()
+{
+    auto on_phone = m_arrangement == ToolbarArrangement::Phone;
+    for (auto* button : m_navigation_buttons->findChildren<QToolButton*>(Qt::FindDirectChildrenOnly))
+        button->setVisible(!on_phone || button == m_reload_button);
+    update_home_button();
+}
+
+void WindowToolbar::fit_location_edit_to_arrangement()
+{
+    if (!m_location_edit)
+        return;
+    auto on_phone = m_arrangement == ToolbarArrangement::Phone;
+    m_location_edit->set_shows_host_only(m_arrangement != ToolbarArrangement::Row);
+    m_location_edit->set_is_on_phone(on_phone);
+    m_location_edit->on_slide = [this](int direction) {
+        if (phone_bar().on_slide)
+            phone_bar().on_slide(direction);
+    };
+}
+
 QWidget& WindowToolbar::field_slot()
 {
     if (!m_field_panel)
@@ -1716,6 +1887,8 @@ void WindowToolbar::update_field_panel()
 {
     if (!m_field_panel)
         return;
+    // NB: The buttons beside the field come and go before it is measured, and the panel is raised above the cover.
+    update_phone_editing();
 
     auto expanded = field_panel_should_expand();
     if (expanded != m_field_panel->is_expanded()) {
@@ -1735,6 +1908,8 @@ void WindowToolbar::update_field_panel()
     // NB: The slot keeps the field's place in the toolbar.
     auto margins_at_rest = field_margins_at_rest();
     auto field_height = m_location_edit_container->sizeHint().height() - m_location_edit_layout->contentsMargins().top() - m_location_edit_layout->contentsMargins().bottom();
+    if (m_arrangement == ToolbarArrangement::Phone)
+        field_height = max(field_height, PHONE_FIELD_HEIGHT);
     m_field_slot->setFixedHeight(field_height + margins_at_rest.top() + margins_at_rest.bottom());
     if (!m_field_slot->isVisible()) {
         m_field_panel->hide();
@@ -1759,7 +1934,15 @@ void WindowToolbar::update_field_panel()
         position = field_rect.topLeft();
         auto wanted_width = m_arrangement == ToolbarArrangement::Sidebar ? FIELD_PANEL_WIDTH : FIELD_PANEL_MINIMUM_WIDTH;
         auto width = max(field_rect.width(), min(wanted_width, window.width() - position.x() - FIELD_PANEL_WINDOW_MARGIN));
+        if (m_arrangement == ToolbarArrangement::Phone)
+            width = field_rect.width();
         size = QSize(width, min(m_field_panel->sizeHint().height(), window.height() - position.y()));
+        // Below the page, the panel grows up from the field.
+        if (m_arrangement == ToolbarArrangement::Phone) {
+            auto bottom = field_rect.bottom() + 1;
+            size.setHeight(min(m_field_panel->sizeHint().height(), bottom));
+            position.setY(bottom - size.height());
+        }
     }
     m_field_panel->setGeometry(QRect(position, size));
     m_field_panel->show();
@@ -1782,7 +1965,8 @@ bool WindowToolbar::eventFilter(QObject* watched, QEvent* event)
     if (type == QEvent::MouseButtonPress && m_field_panel->is_expanded() && !QApplication::activePopupWidget()) {
         auto global_position = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
         auto panel_rect = QRect(m_field_panel->mapToGlobal(QPoint()), m_field_panel->size());
-        if (!panel_rect.contains(global_position) && m_location_edit && m_location_edit->hasFocus())
+        // NB: On a phone, the cover over the page and the button that cancels take the clicks.
+        if (m_arrangement != ToolbarArrangement::Phone && !panel_rect.contains(global_position) && m_location_edit && m_location_edit->hasFocus())
             m_location_edit->clearFocus();
         return false;
     }
@@ -1825,6 +2009,9 @@ void WindowToolbar::set_arrangement(ToolbarArrangement arrangement, bool window_
         lay_out_as_row();
         m_sidebar_footer->hide();
         set_window_controls_visible(m_window_controls_visible);
+    } else if (arrangement == ToolbarArrangement::Phone) {
+        lay_out_on_phone();
+        m_sidebar_footer->hide();
     } else {
         lay_out_in_sidebar();
         m_toolbar->setMinimumHeight(0);
@@ -1832,14 +2019,17 @@ void WindowToolbar::set_arrangement(ToolbarArrangement arrangement, bool window_
         m_sidebar_footer->show();
     }
 
-    if (m_location_edit) {
-        m_location_edit->set_shows_host_only(arrangement == ToolbarArrangement::Sidebar);
+    show_navigation_buttons_for_arrangement();
+    // NB: Below the page, the suggestions are above the field.
+    static_cast<QBoxLayout*>(m_field_panel->layout())->setDirection(arrangement == ToolbarArrangement::Phone ? QBoxLayout::BottomToTop : QBoxLayout::TopToBottom);
+    fit_location_edit_to_arrangement();
+    if (m_location_edit)
         m_location_edit->set_suggestions_host(m_suggestions_area);
-    }
     update_field_panel();
     apply_contents_opacity();
 
     setProperty("inSidebar", arrangement == ToolbarArrangement::Sidebar);
+    setProperty("onPhone", arrangement == ToolbarArrangement::Phone);
     style()->unpolish(this);
     style()->polish(this);
     updateGeometry();
@@ -1967,7 +2157,7 @@ void WindowToolbar::show_location_edit(LocationEdit* location_edit)
     }
     m_location_edit = location_edit;
     if (location_edit) {
-        location_edit->set_shows_host_only(m_arrangement == ToolbarArrangement::Sidebar);
+        fit_location_edit_to_arrangement();
         location_edit->set_suggestions_host(m_suggestions_area);
         QObject::connect(location_edit, &LocationEdit::editing_location_changed, this, &WindowToolbar::update_field_panel, Qt::UniqueConnection);
         location_edit->installEventFilter(this);
@@ -2041,7 +2231,8 @@ void WindowToolbar::set_window_controls_visible(bool visible)
 {
     m_window_controls_visible = visible;
     // NB: The sidebar has no room for the window controls, and its toolbar is as tall as its two rows.
-    if (m_arrangement == ToolbarArrangement::Sidebar)
+    //     A phone has none at all.
+    if (m_arrangement != ToolbarArrangement::Row)
         return;
 
     auto const has_native_window_controls = use_native_macos_window_controls() && visible;
@@ -2159,7 +2350,7 @@ bool WindowToolbar::event(QEvent* event)
 
 void WindowToolbar::update_home_button()
 {
-    m_home_button->setVisible(Application::settings().appearance().show_home_button);
+    m_home_button->setVisible(Application::settings().appearance().show_home_button && m_arrangement != ToolbarArrangement::Phone);
 }
 
 void WindowToolbar::tab_settings_changed()
@@ -2570,6 +2761,11 @@ void WindowToolbar::open_extension_popup(RemoteView const& owner_view, u64 view_
         if (!screen)
             screen = anchor.screen();
         auto width = screen ? screen->availableGeometry().width() : NumericLimits<int>::max();
+        // A phone's shell keeps the whole popover on the screen, with the shadow around the card.
+        if (is_on_phone() && screen) {
+            auto shadow = popover->layout()->contentsMargins();
+            width -= shadow.left() + shadow.right();
+        }
         return QSize { width, room_for_popover_at_button(*popover, anchor) };
     };
     popover->on_ready_to_show = [this, popover] {
@@ -2696,7 +2892,7 @@ void WindowToolbar::position_downloads_popover()
     m_downloads_popover->fit_rows_in_view(room_for_popover_at_button(*m_downloads_popover, *m_downloads_button));
     m_downloads_popover->adjustSize();
     auto& card = m_downloads_popover->card();
-    card.setFixedSize(DOWNLOADS_POPOVER_WIDTH, card.sizeHint().height());
+    card.setFixedSize(downloads_popover_width(), card.sizeHint().height());
     m_downloads_popover->adjustSize();
 
     move_popover_to_button(*m_downloads_popover, *m_downloads_button);

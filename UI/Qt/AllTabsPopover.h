@@ -40,6 +40,7 @@ public:
     void update_chrome_style(QPalette const&);
 
     Function<void(size_t)> on_tab_activated;
+    Function<void(size_t)> on_tab_closed;
     Function<void(size_t)> on_recently_closed_activated;
 
 private:

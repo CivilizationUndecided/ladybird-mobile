@@ -37,6 +37,7 @@ class FeedbackButton;
 class FeedbackPopover;
 class LocationEdit;
 class PerformanceMonitorWidget;
+class PhoneBar;
 class ReloadButton;
 class FieldPanel;
 class RemoteView;
@@ -48,6 +49,8 @@ enum class ToolbarArrangement : u8 {
     // In the open sidebar: the toolbar holds the address field, and the sidebar shows the navigation buttons in its top
     // row and the toolbar's other buttons in the sidebar footer at its bottom.
     Sidebar,
+    // On a phone: a row below the page with the address field, and below that the phone's own row of buttons.
+    Phone,
 };
 
 // A window has one toolbar, which shows the tab that is selected. Each tab keeps its own address field, which the
@@ -77,6 +80,7 @@ public:
     void restore_trailing_sidebar_slot();
     int trailing_sidebar_slot_right_inset(bool window_controls_visible) const;
     QWidget& window_controls() { return *m_window_controls; }
+    PhoneBar& phone_bar() const { return *m_phone_bar; }
     void set_window_controls_visible(bool);
     int lead_beside_collapsed_sidebar(QWidget const& ladybird_buttons, QSize sidebar_toggle_size, bool window_controls_visible) const;
     void set_leading_room(int);
@@ -154,6 +158,10 @@ private:
     void size_navigation_buttons(QSize, int spacing);
     void lay_out_as_row();
     void lay_out_in_sidebar();
+    void lay_out_on_phone();
+    void fit_location_edit_to_arrangement();
+    void show_navigation_buttons_for_arrangement();
+    void update_phone_editing();
     void create_field_panel();
     QWidget& field_slot();
     QMargins field_margins_at_rest() const;
@@ -188,6 +196,12 @@ private:
     QHBoxLayout* m_location_edit_layout { nullptr };
     QPointer<LocationEdit> m_location_edit;
     QWidget* m_performance_monitor_row { nullptr };
+    PhoneBar* m_phone_bar { nullptr };
+    // On a phone, the buttons beside the field, which make room while the address is edited for one that cancels that.
+    QWidget* m_phone_field_buttons { nullptr };
+    QAbstractButton* m_cancel_editing_button { nullptr };
+    // Covers the page then.
+    QWidget* m_page_cover { nullptr };
     PerformanceMonitorWidget* m_performance_monitor { nullptr };
     QWidget* m_window_controls_separator { nullptr };
     QWidget* m_sidebar_slot { nullptr };

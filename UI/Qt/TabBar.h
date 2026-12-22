@@ -410,6 +410,7 @@ public:
     int horizontal_tab_strip_drag_space() const;
     void update_toolbar_button_visibility();
     void show_all_tabs();
+    void phone_mode_changed();
     void update_all_tabs_entries();
     void update_all_tabs_entries_soon();
 
@@ -441,6 +442,7 @@ private:
     bool vertical_tabs_hold_window_controls() const;
     int sidebar_ladybird_button_inset(bool after_window_controls) const;
     bool toolbar_is_in_sidebar() const;
+    void update_phone_bar();
     int vertical_tabs_header_spacing() const;
     int minimum_vertical_tabs_expanded_width() const;
     int vertical_tabs_expanded_width() const;

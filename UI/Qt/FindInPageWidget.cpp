@@ -9,6 +9,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Motion.h>
 #include <UI/Qt/NativeTextEditingLineEdit.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
@@ -52,6 +53,7 @@ static void set_dynamic_property_if_needed(QWidget& widget, char const* property
 // view the page is presented in, while the keyboard stays within the browser window.
 static constexpr int BAR_WIDTH = 430;
 static constexpr int BAR_HEIGHT = 40;
+static constexpr int PHONE_BAR_HEIGHT = 50;
 static constexpr int BAR_CORNER_RADIUS = 10;
 static constexpr int PAGE_EDGE_INSET = 16;
 static constexpr int PAGE_TOP_INSET = 8;
@@ -72,7 +74,7 @@ FindInPageWidget::FindInPageWidget(Tab* tab, WebContentView* content_view)
     new FloatingSurfaceLayer(*this, m_shadow, BAR_CORNER_RADIUS);
 #endif
     setFocusPolicy(Qt::FocusPolicy::StrongFocus);
-    setFixedSize(BAR_WIDTH, BAR_HEIGHT);
+    setFixedSize(BAR_WIDTH, is_on_phone() ? PHONE_BAR_HEIGHT : BAR_HEIGHT);
     update_chrome_style();
 
     auto* layout = new QHBoxLayout(this);
@@ -108,7 +110,7 @@ FindInPageWidget::FindInPageWidget(Tab* tab, WebContentView* content_view)
     auto make_button = [&](QString const& tooltip) {
         auto* button = new QPushButton(this);
         button->setObjectName("LadybirdFindInPageButton");
-        button->setFixedSize(28, 28);
+        button->setFixedSize(is_on_phone() ? QSize { 36, 40 } : QSize { 28, 28 });
         button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
         button->setIconSize({ 16, 16 });
         button->setToolTip(tooltip);
@@ -189,7 +191,11 @@ void FindInPageWidget::focus_search_field()
 void FindInPageWidget::reposition()
 {
     auto view_top_right = m_content_view->mapTo(m_tab, QPoint(m_content_view->width(), 0));
-    auto position = QPoint(view_top_right.x() - PAGE_EDGE_INSET - BAR_WIDTH, view_top_right.y() + PAGE_TOP_INSET + qRound(m_opening_offset));
+    // A phone's page can be narrower than the bar.
+    auto bar_width = clamp(m_content_view->width() - 2 * PAGE_EDGE_INSET, 1, BAR_WIDTH);
+    if (width() != bar_width)
+        setFixedWidth(bar_width);
+    auto position = QPoint(view_top_right.x() - PAGE_EDGE_INSET - bar_width, view_top_right.y() + PAGE_TOP_INSET + qRound(m_opening_offset));
     if (pos() != position)
         move(position);
 }

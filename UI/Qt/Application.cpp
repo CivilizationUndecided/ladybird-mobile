@@ -608,6 +608,14 @@ ErrorOr<ByteString> Application::hub_executable_path()
     return Error::from_string_literal("Unable to find the Hub");
 }
 
+void Application::set_wants_desktop_sites(bool wants_desktop_sites)
+{
+    if (m_wants_desktop_sites == wants_desktop_sites)
+        return;
+    m_wants_desktop_sites = wants_desktop_sites;
+    phone_mode_changed();
+}
+
 void Application::phone_mode_changed()
 {
     if (auto* hub = HubConnection::the_if_connected())
@@ -646,7 +654,7 @@ Hub::UIInfo Application::current_ui_info() const
     info.scrolls_elastically = platform_scrolls_elastically();
     info.scrollbar_track_press_jumps = platform_scrollbar_track_press_jumps();
     info.scrollbars_always_shown = platform_scrollbars_always_shown();
-    info.is_on_phone = is_on_phone();
+    info.is_on_phone = is_on_phone() && !m_wants_desktop_sites;
     info.prefers_reduced_motion = platform_prefers_reduced_motion();
     info.prefers_more_contrast = platform_prefers_more_contrast();
     info.preferred_languages = platform_preferred_languages();
@@ -1443,7 +1451,7 @@ BrowserWindow& Application::new_window(Vector<URL::URL> const& initial_urls, Win
 
     auto should_focus_location_editor = initial_urls.size() == 1 && initial_urls.first() == Application::settings().new_tab_page_url();
     if (should_focus_location_editor) {
-        if (auto* tab = window->current_tab())
+        if (auto* tab = window->current_tab(); tab && !is_on_phone())
             tab->set_url_is_hidden(true);
     }
 
@@ -1461,7 +1469,8 @@ BrowserWindow& Application::new_window(Vector<URL::URL> const& initial_urls, Win
     if (arrange)
         arrange(*window);
 
-    if (should_focus_location_editor && show_window == ShowWindow::Yes) {
+    // NB: On a phone, the focus would bring up the on-screen keyboard as the browser starts.
+    if (should_focus_location_editor && show_window == ShowWindow::Yes && !is_on_phone()) {
         QTimer::singleShot(0, window, [window] {
             if (auto* tab = window->current_tab())
                 tab->focus_location_editor();
@@ -1782,7 +1791,7 @@ void Application::open_startup_tabs(BrowserWindow& window, Vector<URL::URL> cons
     auto const& new_tab_page_url = Application::settings().new_tab_page_url();
     for (size_t i = 0; i < urls.size(); ++i) {
         auto& tab = window.new_tab_from_url(urls[i], i == 0 ? Web::HTML::ActivateTab::Yes : Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
-        if (urls.size() == 1 && urls[i] == new_tab_page_url) {
+        if (urls.size() == 1 && urls[i] == new_tab_page_url && !is_on_phone()) {
             tab.set_url_is_hidden(true);
             QTimer::singleShot(0, &window, [tab = QPointer<Tab>(&tab)] {
                 if (tab)

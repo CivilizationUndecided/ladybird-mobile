@@ -8,6 +8,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/PermissionPromptPopover.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Theme.h>
 
@@ -83,7 +84,7 @@ PermissionPromptPopover::PermissionPromptPopover(QWidget* parent, WebView::Permi
 {
     setAccessibleName("Permission request");
     card().setObjectName("LadybirdPermissionPrompt");
-    card().setFixedWidth(PERMISSION_PROMPT_WIDTH);
+    card().setFixedWidth(is_on_phone() ? min(PERMISSION_PROMPT_WIDTH, 344) : PERMISSION_PROMPT_WIDTH);
 
     auto* layout = new QVBoxLayout(&card());
     layout->setContentsMargins(16, 16, 16, 16);

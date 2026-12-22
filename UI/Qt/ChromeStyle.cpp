@@ -315,6 +315,10 @@ QWidget#LadybirdToolbarContainer[verticalTabs="true"] {{
     border-bottom-color: transparent;
 }}
 
+QWidget#LadybirdToolbarContainer[onPhone="true"] {{
+    border-bottom: 0;
+}}
+
 QWidget#LadybirdToolbarContainer[inSidebar="true"] {{
     background: transparent;
     border-bottom: 0;
@@ -546,6 +550,12 @@ QLineEdit#LadybirdLocationEdit {{
     max-height: 26px;
     padding: 0 8px;
     placeholder-text-color: {5};
+}}
+
+QLineEdit#LadybirdLocationEdit[onPhone="true"] {{
+    min-height: 38px;
+    max-height: 38px;
+    font-size: 15px;
 }}
 
 QLineEdit#LadybirdLocationEdit[fieldHovered="true"] {{
@@ -2631,6 +2641,9 @@ public:
 
     virtual int styleHint(StyleHint hint, QStyleOption const* option, QWidget const* widget, QStyleHintReturn* return_data) const override
     {
+        // NB: A phone has no Alt key to press an underlined letter with.
+        if (hint == SH_UnderlineShortcut && is_on_phone())
+            return false;
         if (hint == SH_ToolTip_WakeUpDelay)
             return TOOLTIP_DELAY_MS;
         if (hint == SH_ToolTip_FallAsleepDelay)

@@ -143,7 +143,7 @@ class BrowserWindow
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    void phone_mode_changed() { update_menu_bar_visibility(); }
+    void phone_mode_changed();
 
     enum class IsPopupWindow {
         No,
@@ -393,6 +393,7 @@ private:
     void initialize_application_menu();
     void initialize_ladybird_menu();
     void initialize_window_context_menu();
+    void initialize_phone_bar();
 
     void update_chrome_style();
 

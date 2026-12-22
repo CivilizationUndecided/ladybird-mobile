@@ -29,7 +29,7 @@
 
 namespace Ladybird {
 
-static constexpr int PASSKEY_PROMPT_WIDTH = 352;
+static constexpr int PASSKEY_PROMPT_WIDTH = 344;
 static constexpr int PASSKEY_PROMPT_MARGIN = 16;
 // The width that the text of an option has: the card without its margins, the padding of the row and its icon.
 // NB: A list with more options than this scrolls, so that the popover fits in the window. The last row that shows is

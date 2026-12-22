@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/ScopeGuard.h>
 #include <AK/StringView.h>
 #include <AK/TemporaryChange.h>
 #include <AK/kmalloc.h>
@@ -45,6 +46,7 @@
 namespace Ladybird {
 
 static constexpr qreal LOCATION_BUTTON_RADIUS = 5;
+static constexpr int PHONE_SLIDE_DISTANCE = 48;
 static constexpr int SITE_SETTINGS_KNOB_SLIDE_DURATION_MS = 240;
 
 // A button in the field looks pressed while the panel it opened is up. The property also selects that look in the style
@@ -208,6 +210,8 @@ static constexpr int LOCATION_TEXT_PADDING = 8;
 static constexpr int LOCATION_TEXT_MARGIN_FOR_TEXT_X = LOCATION_TEXT_X - 1 - LOCATION_TEXT_PADDING - 2;
 static constexpr int LOCATION_TRAILING_ITEM_GAP = 6;
 static constexpr int LOCATION_LEADING_ITEM_GAP = 6;
+static constexpr int LOCATION_EDIT_HEIGHT = 28;
+static constexpr int LOCATION_EDIT_PHONE_HEIGHT = 40;
 static constexpr int LOCATION_TRAILING_ACTION_WIDTH = 24;
 static constexpr int LOCATION_SITE_SETTINGS_BUTTON_WIDTH = 26;
 static constexpr int LOCATION_TRAILING_ACTION_HEIGHT = 22;
@@ -363,6 +367,38 @@ static Vector<InUseChip*> create_in_use_chips(QWidget* parent)
     return chips;
 }
 
+// A cross in a disc, with room for a finger around it.
+class ClearButton final : public QToolButton {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit ClearButton(QWidget* parent)
+        : QToolButton(parent)
+    {
+        setAccessibleName("Clear");
+        setFixedSize(38, 38);
+        setFocusPolicy(Qt::NoFocus);
+        setCursor(Qt::ArrowCursor);
+        hide();
+    }
+
+private:
+    virtual void paintEvent(QPaintEvent*) override
+    {
+        auto const& chrome = Theme::chrome(Theme::chrome_palette(*this));
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(width() / 2.0, height() / 2.0);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(chrome.muted);
+        painter.setOpacity(isDown() ? 0.6 : 1);
+        painter.drawEllipse(QPointF(), 8.5, 8.5);
+        painter.setPen(QPen(chrome.field_focused, 1.6, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(QPointF(-3, -3), QPointF(3, 3));
+        painter.drawLine(QPointF(3, -3), QPointF(-3, 3));
+    }
+};
+
 LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, NonnullOwnPtr<WebView::OmniboxSuggestionProvider> suggestion_provider)
     : NativeTextEditingLineEdit(parent)
     , WebView::SettingsObserver(settings)
@@ -371,7 +407,7 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
     , m_autocomplete(new Autocomplete(this))
 {
     setObjectName("LadybirdLocationEdit");
-    setMinimumHeight(28);
+    setMinimumHeight(LOCATION_EDIT_HEIGHT);
     update_chrome_style();
 
     m_focus_ring_effect = new FocusRingEffect(this);
@@ -407,6 +443,13 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
     m_trailing_action_button->setFocusPolicy(Qt::NoFocus);
     m_trailing_action_button->setCursor(Qt::ArrowCursor);
     m_trailing_action_button->hide();
+
+    m_clear_button = new ClearButton(this);
+    QObject::connect(m_clear_button, &QToolButton::clicked, this, [this] {
+        // NB: Unlike clear(), this counts as an edit, so the suggestions follow.
+        selectAll();
+        del();
+    });
 
     m_translate_button = new LocationActionButton(this);
     m_translate_button->setObjectName("LadybirdLocationTranslate");
@@ -535,7 +578,8 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
 
     m_omnibox.on_popup_change = [this] {
         auto const& popup = m_omnibox.popup();
-        if (!popup.is_visible) {
+        // NB: There is nothing to suggest for an emptied field but an empty search.
+        if (!popup.is_visible || (m_is_on_phone && text().trimmed().isEmpty())) {
             m_autocomplete->close();
             return;
         }
@@ -584,6 +628,10 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
     });
 
     connect(this, &QLineEdit::textEdited, this, &LocationEdit::text_was_edited);
+    connect(this, &QLineEdit::textChanged, this, [this](QString const& text) {
+        if (m_clear_button->isHidden() != (!m_is_on_phone || !m_is_editing_location || text.isEmpty()))
+            update_trailing_action_visibility();
+    });
 
     connect(this, &QLineEdit::textChanged, this, [this] {
         m_word_drag.clear();
@@ -686,6 +734,7 @@ void LocationEdit::slide_site_settings_knobs(qreal travel)
 void LocationEdit::update_trailing_action_visibility()
 {
     m_trailing_action_button->setVisible(m_trailing_action_button->defaultAction() && !m_is_editing_location && !m_url_is_hidden);
+    m_clear_button->setVisible(m_is_on_phone && m_is_editing_location && !text().isEmpty());
     update_translate_button();
     update_zoom_indicator();
     update_text_margins();
@@ -694,7 +743,8 @@ void LocationEdit::update_trailing_action_visibility()
 
 void LocationEdit::update_completion_title()
 {
-    auto title = m_is_editing_location ? m_omnibox.completion_title() : OptionalNone {};
+    // NB: On a phone, the field has no room for the title beside the address, and the list above has it.
+    auto title = m_is_editing_location && !m_is_on_phone ? m_omnibox.completion_title() : OptionalNone {};
     if (title.has_value()) {
         // NB: The field's style sheet would color the title as the text it follows.
         m_completion_title->setStyleSheet(qformatted("color: {}; background: transparent;", ChromeStyle::style_sheet_color(Theme::chrome(*this).muted)));
@@ -852,7 +902,7 @@ bool LocationEdit::eventFilter(QObject* watched, QEvent* event)
         setFocusPolicy(Qt::TabFocus);
     } else if (event->type() == QEvent::Leave || event->type() == QEvent::Hide) {
         set_field_hovered(underMouse());
-        setFocusPolicy(Qt::StrongFocus);
+        setFocusPolicy(m_is_on_phone ? Qt::TabFocus : Qt::StrongFocus);
     }
     return QLineEdit::eventFilter(watched, event);
 }
@@ -948,6 +998,7 @@ void LocationEdit::park_editing_session()
 
 void LocationEdit::focusInEvent(QFocusEvent* event)
 {
+    ScopeGuard align = [this] { update_text_alignment(); };
     if (auto parked = m_parked_editing_session; parked.has_value()) {
         m_parked_editing_session.clear();
         NativeTextEditingLineEdit::focusInEvent(event);
@@ -1004,6 +1055,7 @@ void LocationEdit::focusInEvent(QFocusEvent* event)
 void LocationEdit::focusOutEvent(QFocusEvent* event)
 {
     QLineEdit::focusOutEvent(event);
+    update_text_alignment();
 
     if (m_parked_editing_session.has_value())
         return;
@@ -1157,10 +1209,7 @@ void LocationEdit::keyPressEvent(QKeyEvent* event)
     if (event->key() == Qt::Key_Escape) {
         if (m_omnibox.escape_pressed() == WebView::Omnibox::EscapeAction::ClosedPopup)
             return;
-        if (m_url.has_value())
-            setText(editing_url());
-        clearFocus();
-        emit focus_return_requested();
+        cancel_editing();
         return;
     }
 
@@ -1208,6 +1257,11 @@ void LocationEdit::keyPressEvent(QKeyEvent* event)
 
 void LocationEdit::mousePressEvent(QMouseEvent* event)
 {
+    // NB: Editing starts as the finger lifts, as it may be sliding to another tab.
+    if (m_is_on_phone && !hasFocus() && event->button() == Qt::LeftButton) {
+        m_phone_press = event->position().toPoint();
+        return;
+    }
     if (event->button() == Qt::LeftButton)
         m_word_drag.clear();
     QLineEdit::mousePressEvent(event);
@@ -1222,6 +1276,17 @@ void LocationEdit::mouseDoubleClickEvent(QMouseEvent* event)
 
 void LocationEdit::mouseMoveEvent(QMouseEvent* event)
 {
+    if (m_is_on_phone && !hasFocus()) {
+        if (!m_phone_press.has_value())
+            return;
+        auto distance = event->position().toPoint() - *m_phone_press;
+        if (qAbs(distance.x()) >= PHONE_SLIDE_DISTANCE && qAbs(distance.x()) > 2 * qAbs(distance.y())) {
+            m_phone_press.clear();
+            if (on_slide)
+                on_slide(distance.x() < 0 ? 1 : -1);
+        }
+        return;
+    }
     if (!m_word_drag.has_value() || !(event->buttons() & Qt::LeftButton))
         return QLineEdit::mouseMoveEvent(event);
 
@@ -1242,6 +1307,12 @@ void LocationEdit::mouseMoveEvent(QMouseEvent* event)
 
 void LocationEdit::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_is_on_phone && !hasFocus()) {
+        if (m_phone_press.has_value() && rect().contains(event->position().toPoint()))
+            setFocus(Qt::OtherFocusReason);
+        m_phone_press.clear();
+        return;
+    }
     if (event->button() == Qt::LeftButton)
         m_word_drag.clear();
     QLineEdit::mouseReleaseEvent(event);
@@ -1322,6 +1393,8 @@ void LocationEdit::update_trailing_item_positions()
     auto trailing_x = width() - trailing_button_size.width() - LOCATION_TRAILING_EDGE_MARGIN;
     auto trailing_y = (height() - trailing_button_size.height()) / 2;
     m_trailing_action_button->move(trailing_x, trailing_y);
+    m_clear_button->move(width() - m_clear_button->width(), (height() - m_clear_button->height()) / 2);
+    m_clear_button->raise();
 
     // NB: The items before the star are placed from the star's place, whether it shows or not.
     auto items_x = trailing_x;
@@ -1373,6 +1446,8 @@ int LocationEdit::trailing_text_margin() const
     if (m_completion_title && !m_completion_title->isHidden())
         margin = max(margin, LOCATION_TRAILING_EDGE_MARGIN + m_completion_title->width() + LOCATION_TRAILING_ITEM_GAP);
 
+    if (m_clear_button && !m_clear_button->isHidden())
+        margin = max(margin, m_clear_button->width());
     if (m_translate_button && !m_translate_button->isHidden())
         margin += m_translate_button->width();
     if (m_zoom_indicator_button && !m_zoom_indicator_button->isHidden())
@@ -1748,7 +1823,8 @@ void LocationEdit::show_full_url_preserving_display_selection()
 
     set_text_and_restart_editing(editing_url());
 
-    if (selection_start != -1) {
+    // NB: A finger moves a little as it taps, which selects a letter or two.
+    if (selection_start != -1 && !m_is_on_phone) {
         auto editing_selection_start = editing_url_position_for_display_position(selection_start);
         auto editing_selection_end = editing_url_position_for_display_position(selection_start + selection_length);
         setSelection(editing_selection_start, editing_selection_end - editing_selection_start);
@@ -1931,6 +2007,34 @@ void LocationEdit::set_shows_host_only(bool shows_host_only)
         setCursorPosition(0);
         highlight_location();
     }
+}
+
+void LocationEdit::cancel_editing()
+{
+    if (m_url.has_value())
+        setText(editing_url());
+    clearFocus();
+    emit focus_return_requested();
+}
+
+void LocationEdit::set_is_on_phone(bool is_on_phone)
+{
+    if (m_is_on_phone == is_on_phone)
+        return;
+    m_is_on_phone = is_on_phone;
+    setFocusPolicy(is_on_phone ? Qt::TabFocus : Qt::StrongFocus);
+    setMinimumHeight(is_on_phone ? LOCATION_EDIT_PHONE_HEIGHT : LOCATION_EDIT_HEIGHT);
+    // NB: The style sheet has the height too, and only looks at the property as it is applied.
+    setProperty("onPhone", is_on_phone);
+    style()->unpolish(this);
+    style()->polish(this);
+    updateGeometry();
+    update_text_alignment();
+}
+
+void LocationEdit::update_text_alignment()
+{
+    setAlignment(m_is_on_phone && !hasFocus() ? Qt::AlignCenter : Qt::AlignLeft | Qt::AlignVCenter);
 }
 
 void LocationEdit::set_suggestions_host(QWidget* host)

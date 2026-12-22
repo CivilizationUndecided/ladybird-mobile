@@ -5,6 +5,7 @@
  */
 
 #include <UI/Qt/AllTabsPopover.h>
+#include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Theme.h>
@@ -25,7 +26,9 @@
 namespace Ladybird {
 
 static constexpr int POPOVER_WIDTH = 384;
-static constexpr int ROW_HEIGHT = 30;
+// Fingers need higher rows, and a phone's screen has less width.
+static int row_height() { return is_on_phone() ? 48 : 30; }
+static constexpr int CLOSE_AREA_WIDTH = 44;
 static constexpr int ROW_RADIUS = 6;
 static constexpr int ROW_HORIZONTAL_PADDING = 10;
 static constexpr int ROW_ICON_SIZE = 16;
@@ -54,6 +57,8 @@ public:
     }
 
     Function<void(size_t)> on_activate;
+    // With this, the rows have a button that closes their tab.
+    Function<void(size_t)> on_close;
 
     void set_entries(Vector<AllTabsPopover::Entry> entries)
     {
@@ -80,7 +85,7 @@ public:
         }
         m_highlighted_row = m_keyboard_row;
         // NB: The list is as wide as the room it is given, so its rows' rounded ends both show.
-        setFixedHeight(static_cast<int>(m_rows.size()) * ROW_HEIGHT);
+        setFixedHeight(static_cast<int>(m_rows.size()) * row_height());
         update();
     }
 
@@ -107,7 +112,7 @@ public:
         }
         return false;
     }
-    QRect row_rect(int row) const { return { 0, row * ROW_HEIGHT, width(), ROW_HEIGHT }; }
+    QRect row_rect(int row) const { return { 0, row * row_height(), width(), row_height() }; }
     size_t row_count() const { return m_rows.size(); }
 
     void move_highlight(int delta)
@@ -154,6 +159,13 @@ private:
             x += ROW_ICON_SIZE + ROW_GAP;
 
             auto right = rect.right() + 1 - ROW_HORIZONTAL_PADDING;
+            if (shows_close_buttons()) {
+                QPointF center { rect.right() + 1 - (CLOSE_AREA_WIDTH / 2.0), rect.center().y() + 0.5 };
+                painter.setPen(QPen(panel.muted, 1.6, Qt::SolidLine, Qt::RoundCap));
+                painter.drawLine(center + QPointF(-5, -5), center + QPointF(5, 5));
+                painter.drawLine(center + QPointF(5, -5), center + QPointF(-5, 5));
+                right = rect.right() + 1 - CLOSE_AREA_WIDTH;
+            }
             auto detail_width = min(qCeil(detail_metrics.horizontalAdvance(entry.detail)), (right - x) / 2);
             painter.setFont(detail_font);
             painter.setPen(panel.muted);
@@ -180,7 +192,7 @@ private:
 
     virtual void mouseMoveEvent(QMouseEvent* event) override
     {
-        auto row = event->position().toPoint().y() / ROW_HEIGHT;
+        auto row = event->position().toPoint().y() / row_height();
         if (row >= 0 && row < static_cast<int>(m_rows.size()) && row != m_highlighted_row) {
             m_highlighted_row = row;
             update();
@@ -200,9 +212,19 @@ private:
     {
         if (event->button() != Qt::LeftButton || !rect().contains(event->position().toPoint()))
             return;
-        m_highlighted_row = event->position().toPoint().y() / ROW_HEIGHT;
+        auto position = event->position().toPoint();
+        auto row = position.y() / row_height();
+        if (row < 0 || row >= static_cast<int>(m_rows.size()))
+            return;
+        if (shows_close_buttons() && position.x() >= width() - CLOSE_AREA_WIDTH) {
+            on_close(m_rows[row]);
+            return;
+        }
+        m_highlighted_row = row;
         activate_highlighted_row();
     }
+
+    bool shows_close_buttons() const { return is_on_phone() && on_close; }
 
     Highlight m_highlight { Highlight::Keyboard };
     Vector<AllTabsPopover::Entry> m_entries;
@@ -241,6 +263,11 @@ AllTabsPopover::AllTabsPopover(QWidget* parent)
         close();
         if (on_tab_activated)
             on_tab_activated(index);
+    };
+
+    m_tab_list->on_close = [this](size_t index) {
+        if (on_tab_closed)
+            on_tab_closed(index);
     };
 
     m_scroll_area = new QScrollArea(&card());
@@ -295,7 +322,9 @@ void AllTabsPopover::set_recently_closed(Vector<Entry> entries)
 
 void AllTabsPopover::set_tabs(Vector<Entry> entries)
 {
-    m_search_field->setPlaceholderText(QString("Search %1 tabs").arg(entries.size()));
+    auto* parent_window = parentWidget() ? parentWidget()->window() : nullptr;
+    card().setFixedWidth(is_on_phone() && parent_window ? min(POPOVER_WIDTH, parent_window->width() - 16) : POPOVER_WIDTH);
+    m_search_field->setPlaceholderText(entries.size() == 1 ? QStringLiteral("Search tabs") : QString("Search %1 tabs").arg(entries.size()));
     // NB: The search and the tab picked with the keyboard stay as they were while the list is filled again for tabs that
     //     open, close or change behind it. If that tab is gone, the highlight starts over.
     QPointer<QObject> keyboard_tab = isVisible() ? m_tab_list->keyboard_tab() : nullptr;
@@ -304,7 +333,7 @@ void AllTabsPopover::set_tabs(Vector<Entry> entries)
         m_search_field->clear();
     update_search();
     if (m_tab_list->set_keyboard_tab(keyboard_tab))
-        m_scroll_area->ensureVisible(0, m_tab_list->row_rect(m_tab_list->highlighted_row()).center().y(), 0, ROW_HEIGHT);
+        m_scroll_area->ensureVisible(0, m_tab_list->row_rect(m_tab_list->highlighted_row()).center().y(), 0, row_height());
 }
 
 void AllTabsPopover::update_search()
@@ -314,7 +343,7 @@ void AllTabsPopover::update_search()
     m_scroll_area->setFixedHeight(min(LIST_MAX_HEIGHT, m_tab_list->height()));
     filter_recently_closed(query);
     if (auto row = m_tab_list->highlighted_row(); row >= 0)
-        m_scroll_area->ensureVisible(0, m_tab_list->row_rect(row).center().y(), 0, ROW_HEIGHT);
+        m_scroll_area->ensureVisible(0, m_tab_list->row_rect(row).center().y(), 0, row_height());
     card().adjustSize();
     adjustSize();
 }
@@ -328,7 +357,9 @@ void AllTabsPopover::filter_recently_closed(QString const& query)
 void AllTabsPopover::showEvent(QShowEvent* event)
 {
     Popover::showEvent(event);
-    m_search_field->setFocus();
+    // NB: On a phone, the focus would bring up the on-screen keyboard over the list.
+    if (!is_on_phone())
+        m_search_field->setFocus();
 }
 
 bool AllTabsPopover::eventFilter(QObject* watched, QEvent* event)
@@ -337,7 +368,7 @@ bool AllTabsPopover::eventFilter(QObject* watched, QEvent* event)
         auto key = static_cast<QKeyEvent*>(event)->key();
         if (key == Qt::Key_Up || key == Qt::Key_Down) {
             m_tab_list->move_highlight(key == Qt::Key_Up ? -1 : 1);
-            m_scroll_area->ensureVisible(0, m_tab_list->row_rect(m_tab_list->highlighted_row()).center().y(), 0, ROW_HEIGHT);
+            m_scroll_area->ensureVisible(0, m_tab_list->row_rect(m_tab_list->highlighted_row()).center().y(), 0, row_height());
             return true;
         }
         if (key == Qt::Key_Return || key == Qt::Key_Enter) {

@@ -77,6 +77,10 @@ public:
     void set_url_is_hidden(bool);
     // While idle, a website's address shows only up to its host, as where the field is narrow, in the sidebar.
     void set_shows_host_only(bool);
+    // On a phone, the field is as high as a finger needs, and the address is in its middle until it is edited.
+    void set_is_on_phone(bool);
+    // Leaves the field with the page's address as it was, and gives the focus back to the page.
+    void cancel_editing();
     // While a host is set, the suggestions are listed in it instead of in a popup below the field.
     void set_suggestions_host(QWidget*);
     bool is_editing_location() const { return m_is_editing_location; }
@@ -91,6 +95,9 @@ public:
 
     // Asks for the site settings of the page whose address is shown.
     Function<void()> on_site_settings_requested;
+
+    // On a phone, a finger slid along the field switches tabs: 1 to the next one, -1 to the one before.
+    Function<void(int)> on_slide;
     // Asks for the page's zoom controls, shown when the zoom level in the field is clicked.
     Function<void()> on_zoom_requested;
     // Asks for the page's translation menu, shown when the translate button is clicked.
@@ -169,6 +176,8 @@ private:
     QVariantAnimation* m_site_settings_knob_animation { nullptr };
     qreal m_site_settings_knob_travel { 0 };
     QToolButton* m_trailing_action_button { nullptr };
+    // On a phone, empties the field while it is edited, where the bookmark star is otherwise.
+    QToolButton* m_clear_button { nullptr };
     QToolButton* m_translate_button { nullptr };
     QAction* m_translate_action { nullptr };
     QGraphicsOpacityEffect* m_translate_opacity { nullptr };
@@ -188,6 +197,10 @@ private:
     Optional<URL::URL> m_url;
     bool m_url_is_hidden { false };
     bool m_shows_host_only { false };
+    bool m_is_on_phone { false };
+    // Where a finger went down on a phone's field that isn't being edited.
+    Optional<QPoint> m_phone_press;
+    void update_text_alignment();
     bool m_is_composing { false };
     bool m_is_highlighting_location { false };
     bool m_is_editing_location { false };
