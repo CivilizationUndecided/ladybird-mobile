@@ -42,6 +42,8 @@ public:
 
     static QList<QKeySequence> shortcuts();
     QMenu& create_menu(QWidget& parent);
+    // The bookmarks as they are now, for a menu that opens once.
+    QMenu& create_menu_of_items(QWidget& parent);
     QAction& create_bookmark_action(QWidget& parent, BookmarkItem const&, Optional<String const&> parent_folder_id = {});
     QMenu& create_folder_menu(QWidget& parent, BookmarkItem const&, Optional<String const&> parent_folder_id = {});
 

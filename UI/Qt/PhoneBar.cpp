@@ -208,15 +208,14 @@ PhoneBar::PhoneBar(QAction& back_action, QWidget* parent)
             on_back_held(*back);
     };
 
-    m_bookmark_button = new PhoneBarButton(PhoneBarButton::Glyph::Bookmark, "Bookmark", this);
-    m_bookmark_button->setEnabled(false);
+    m_bookmark_button = new PhoneBarButton(PhoneBarButton::Glyph::Bookmark, "Bookmarks", this);
     QObject::connect(m_bookmark_button, &QAbstractButton::clicked, this, [this] {
-        if (on_bookmark)
-            on_bookmark();
+        if (on_bookmarks)
+            on_bookmarks(*m_bookmark_button);
     });
     m_bookmark_button->on_held = [this] {
-        if (on_bookmark_held)
-            on_bookmark_held(*m_bookmark_button);
+        if (on_bookmarks_held)
+            on_bookmarks_held();
     };
 
     auto* new_tab = new PhoneBarButton(PhoneBarButton::Glyph::NewTab, "New tab", this);
@@ -256,9 +255,8 @@ void PhoneBar::set_tab_count(int count)
 
 void PhoneBar::set_bookmark_state(BookmarkState state)
 {
-    m_bookmark_button->setEnabled(state != BookmarkState::NoPage);
     m_bookmark_button->set_is_on(state == BookmarkState::Bookmarked);
-    m_bookmark_button->setAccessibleName(state == BookmarkState::Bookmarked ? "Edit bookmark" : "Bookmark");
+    m_bookmark_button->setAccessibleName(state == BookmarkState::Bookmarked ? "Bookmarks, page is bookmarked" : "Bookmarks");
 }
 
 QWidget& PhoneBar::bookmark_button() const

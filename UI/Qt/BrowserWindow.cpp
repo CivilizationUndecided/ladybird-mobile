@@ -22,6 +22,8 @@
 #include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BackgroundTabLoader.h>
+#include <UI/Qt/BookmarkStore.h>
+#include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
@@ -832,14 +834,24 @@ void BrowserWindow::initialize_phone_bar()
             open_previous_tab();
     };
 
-    bar.on_bookmark = [this] {
+    auto bookmark_page = [this] {
         if (m_current_tab && m_current_tab->is_loaded())
             m_current_tab->view().toggle_bookmark_action().trigger();
     };
-    bar.on_bookmark_held = [](QWidget& button) {
-        auto& bookmarks_menu = *Application::the().bookmarks_menu();
-        show_menu_above(bookmarks_menu, button);
+    bar.on_bookmarks = [this, bookmark_page](QWidget& button) {
+        auto& menu = Application::bookmarks().create_menu_of_items(*this);
+        // The page's own row is at the bottom, nearest the thumb.
+        auto has_page = m_current_tab && m_current_tab->is_loaded();
+        auto is_bookmarked = has_page && Application::bookmark_store().is_bookmarked(m_current_tab->view().url());
+        auto* page_action = menu.addAction(create_chrome_icon(is_bookmarked ? ChromeIcon::StarFilled : ChromeIcon::Star, menu.palette()),
+            is_bookmarked ? "Edit This Page's Bookmark" : "Bookmark This Page");
+        page_action->setEnabled(has_page);
+        // NB: The bookmark is shown in a popover, which has to wait for the menu to close.
+        QObject::connect(page_action, &QAction::triggered, this, [this, bookmark_page] { QTimer::singleShot(0, this, bookmark_page); });
+        show_menu_above(menu, button);
+        delete_menu_later(menu);
     };
+    bar.on_bookmarks_held = [bookmark_page] { bookmark_page(); };
 
     bar.on_menu = [this](QWidget& button) {
         auto& application = Application::the();

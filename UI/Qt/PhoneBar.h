@@ -47,8 +47,8 @@ public:
     Function<void()> on_press;
     // Each gets the button, which its menu opens above.
     Function<void(QWidget&)> on_back_held;
-    Function<void()> on_bookmark;
-    Function<void(QWidget&)> on_bookmark_held;
+    Function<void(QWidget&)> on_bookmarks;
+    Function<void()> on_bookmarks_held;
     Function<void()> on_new_tab;
     Function<void(QWidget&)> on_new_tab_held;
     Function<void()> on_tabs;

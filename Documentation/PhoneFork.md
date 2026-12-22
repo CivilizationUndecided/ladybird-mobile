@@ -27,7 +27,7 @@ the earlier version, with an interface of its own.
 - **Pages load faster**: while a page loads, the browser asks Linux for fast cores at high clocks
   (`Libraries/LibWebView/LoadBoost.cpp`), for 6 seconds at most. This needs a kernel with `CONFIG_UCLAMP_TASK`.
   `LADYBIRD_LOAD_BOOST=0` in the environment turns it off.
-- **A phone's layout** (`UI/Qt/PhoneBar.cpp`): the address field is at the bottom, above a row of buttons to go back, bookmark,
+- **A phone's layout** (`UI/Qt/PhoneBar.cpp`): the address field is at the bottom, above a row of buttons to go back, open a bookmark,
   open a tab, list the tabs and open the menu. Holding a button offers more. Sliding along the address field goes to the
   next tab, and holding it offers to copy the address or go to a copied one. Holding a word while editing selects it, and
   offers to cut, copy and paste. The row reaches down to the edge of the screen, under the line that the phone's shell draws there

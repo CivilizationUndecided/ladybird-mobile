@@ -172,6 +172,22 @@ QMenu& Bookmarks::create_menu(QWidget& parent)
     return *menu;
 }
 
+QMenu& Bookmarks::create_menu_of_items(QWidget& parent)
+{
+    auto* menu = ChromeStyle::create_width_limited_menu("Bookmarks", parent);
+    for (auto const& item : m_store.root_items()) {
+        if (item.is_bookmark())
+            menu->addAction(&create_bookmark_action(*menu, item));
+        else
+            menu->addMenu(&create_folder_menu(*menu, item));
+    }
+    if (menu->isEmpty())
+        add_menu_action(*menu, "No Bookmarks Yet"sv)->setEnabled(false);
+    menu->addSeparator();
+    menu->addAction(m_manage_bookmarks_action);
+    return *menu;
+}
+
 static void load_cached_favicon(BookmarkItem::Bookmark& bookmark)
 {
     if (bookmark.favicon_hash.has_value() && !bookmark.favicon_is_site_fallback)
