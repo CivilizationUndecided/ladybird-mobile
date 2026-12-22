@@ -223,6 +223,63 @@
                 clip: rect(0, 0, 0, 0);
                 border: 0;
             }
+
+            /* On a phone, the search field has a line of its own, and an entry shows its site below its title. */
+            @media (max-width: 560px) {
+                body {
+                    padding: 20px 12px;
+                }
+
+                .history-header {
+                    flex-wrap: wrap;
+                }
+
+                .search-field {
+                    order: 1;
+                    width: 100%;
+                    height: 36px;
+                }
+
+                .history-entry {
+                    display: grid;
+                    grid-template-columns: 16px minmax(0, 1fr) auto auto;
+                    gap: 0 12px;
+                    height: 52px;
+                    align-content: center;
+                }
+
+                .entry-favicon {
+                    grid-area: 1 / 1 / 3 / 2;
+                }
+
+                .entry-title {
+                    grid-area: 1 / 2 / 2 / 3;
+                }
+
+                .entry-domain {
+                    grid-area: 2 / 2 / 3 / 3;
+                    max-width: none;
+                }
+
+                .entry-time {
+                    grid-area: 1 / 3 / 3 / 4;
+                    min-width: 0;
+                }
+
+                .entry-actions {
+                    grid-area: 1 / 4 / 3 / 5;
+                }
+
+                .menu-toggle {
+                    width: 36px;
+                    height: 36px;
+                    visibility: visible;
+                }
+
+                .menu-item {
+                    height: 40px;
+                }
+            }
         </style>
     </head>
     <body>

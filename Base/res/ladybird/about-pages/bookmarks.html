@@ -340,6 +340,80 @@
                 text-align: center;
                 font-size: 13px;
             }
+
+            /* On a phone, the folders are a strip above the bookmarks, which slides sideways. */
+            @media (max-width: 560px) {
+                body {
+                    display: block;
+                }
+
+                .folders {
+                    flex-direction: row;
+                    gap: 6px;
+                    width: auto;
+                    padding: 12px;
+                    overflow-x: auto;
+                    box-shadow: inset 0 -1px 0 var(--separator-soft);
+                }
+
+                .folder-link {
+                    flex-shrink: 0;
+                    max-width: 220px;
+                    height: 36px;
+                    /* The indent of a folder in another one means nothing in a row. */
+                    padding: 0 12px !important;
+                }
+
+                main {
+                    padding: 16px 12px;
+                }
+
+                header {
+                    flex-wrap: wrap;
+                }
+
+                header h1 {
+                    font-size: 18px;
+                }
+
+                .search-container {
+                    order: 1;
+                    width: 100%;
+                    height: 36px;
+                }
+
+                .row {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-content: center;
+                    gap: 0 12px;
+                    height: 52px;
+                    padding-right: 48px;
+                }
+
+                .title {
+                    flex: 1 1 calc(100% - 60px);
+                }
+
+                .detail {
+                    flex: 1 0 100%;
+                    padding-left: 28px;
+                }
+
+                .more-button {
+                    position: absolute;
+                    right: 4px;
+                    top: 8px;
+                    width: 36px;
+                    height: 36px;
+                    background: none;
+                    visibility: visible;
+                }
+
+                .menu-item {
+                    min-height: 40px;
+                }
+            }
         </style>
     </head>
     <body>

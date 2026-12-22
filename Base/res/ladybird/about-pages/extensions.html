@@ -74,6 +74,39 @@
                 margin: 0;
                 padding-left: 20px;
             }
+
+            /* On a phone, what an extension is and what can be done with it do not fit next to each other. */
+            @media (max-width: 560px) {
+                .extension {
+                    flex-direction: column;
+                    align-items: stretch;
+                    padding: 16px;
+                }
+
+                .extension-name {
+                    font-size: 16px;
+                }
+
+                .extension-controls {
+                    flex-wrap: wrap;
+                }
+
+                .extension-controls .extension-enabled-label {
+                    flex: 1;
+                }
+
+                .extension-controls button {
+                    min-height: 36px;
+                }
+
+                .extension-enabled-label {
+                    min-height: 36px;
+                }
+
+                .extension-permissions summary {
+                    padding: 8px 0;
+                }
+            }
         </style>
     </head>
     <body>
