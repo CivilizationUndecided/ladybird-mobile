@@ -28,6 +28,7 @@ class QLabel;
 class QMenu;
 class QMouseEvent;
 class QResizeEvent;
+class QTimer;
 class QToolButton;
 class QVariantAnimation;
 
@@ -198,8 +199,13 @@ private:
     bool m_url_is_hidden { false };
     bool m_shows_host_only { false };
     bool m_is_on_phone { false };
-    // Where a finger went down on a phone's field that isn't being edited.
+    // Where a finger is down on a phone's field.
     Optional<QPoint> m_phone_press;
+    QPoint m_last_phone_press;
+    QTimer* m_phone_hold_timer { nullptr };
+    bool m_phone_menu_opens_on_release { false };
+    void finger_was_held();
+    void show_phone_menu();
     void update_text_alignment();
     bool m_is_composing { false };
     bool m_is_highlighting_location { false };

@@ -34,6 +34,7 @@
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/PageDialogs.h>
 #include <UI/Qt/PagePrompts.h>
+#include <UI/Qt/PhoneBar.h>
 #include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/SiteSettingsPopover.h>
@@ -1238,6 +1239,13 @@ void Tab::show_bookmark_popover()
     }
     m_bookmark_popover->update_chrome_style(palette());
     m_bookmark_popover->set_bookmark(bookmark->id, just_added);
+    if (is_on_phone()) {
+        auto& star = m_window->toolbar().phone_bar().bookmark_button();
+        move_popover_above(*m_bookmark_popover, star, PopoverAlignment::Leading);
+        m_bookmark_popover->show();
+        move_popover_above(*m_bookmark_popover, star, PopoverAlignment::Leading);
+        return;
+    }
     auto& anchor = m_location_edit->trailing_action_button();
     move_popover_below(*m_bookmark_popover, anchor);
     m_bookmark_popover->show();

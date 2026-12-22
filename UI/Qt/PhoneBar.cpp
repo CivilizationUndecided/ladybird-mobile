@@ -8,6 +8,8 @@
 #include <UI/Qt/Theme.h>
 
 #include <QAbstractButton>
+#include <QPolygonF>
+#include <QtMath>
 #include <QAction>
 #include <QHBoxLayout>
 #include <QMouseEvent>
@@ -30,7 +32,7 @@ public:
 
     enum class Glyph : u8 {
         Back,
-        Share,
+        Bookmark,
         NewTab,
         Tabs,
         Menu,
@@ -57,6 +59,14 @@ public:
     }
 
     Function<void()> on_held;
+
+    void set_is_on(bool is_on)
+    {
+        if (m_is_on == is_on)
+            return;
+        m_is_on = is_on;
+        update();
+    }
 
     void set_count(int count)
     {
@@ -136,21 +146,16 @@ private:
             painter.drawPath(path);
             break;
         }
-        case Glyph::Share: {
-            // An arrow that leaves its box at the top.
-            QPainterPath path;
-            path.moveTo(-3.5, -3);
-            path.lineTo(-7.5, -3);
-            path.lineTo(-7.5, 10);
-            path.lineTo(7.5, 10);
-            path.lineTo(7.5, -3);
-            path.lineTo(3.5, -3);
-            path.moveTo(0, 4);
-            path.lineTo(0, -10.5);
-            path.moveTo(-4, -6.5);
-            path.lineTo(0, -10.5);
-            path.lineTo(4, -6.5);
-            painter.drawPath(path);
+        case Glyph::Bookmark: {
+            QPolygonF star;
+            for (int corner = 0; corner < 10; ++corner) {
+                auto radius = corner % 2 == 0 ? 11.0 : 4.9;
+                auto angle = (corner * M_PI / 5) - (M_PI / 2);
+                star << QPointF(radius * cos(angle), (radius * sin(angle)) + 0.8);
+            }
+            if (m_is_on)
+                painter.setBrush(color);
+            painter.drawPolygon(star);
             break;
         }
         case Glyph::NewTab:
@@ -178,6 +183,7 @@ private:
     PhoneBar& m_bar;
     Glyph m_glyph;
     int m_count { 1 };
+    bool m_is_on { false };
     QPoint m_press_position;
     bool m_ignores_release { false };
     QTimer m_hold_timer;
@@ -202,11 +208,16 @@ PhoneBar::PhoneBar(QAction& back_action, QWidget* parent)
             on_back_held(*back);
     };
 
-    auto* share = new PhoneBarButton(PhoneBarButton::Glyph::Share, "Share", this);
-    QObject::connect(share, &QAbstractButton::clicked, this, [this, share] {
-        if (on_share)
-            on_share(*share);
+    m_bookmark_button = new PhoneBarButton(PhoneBarButton::Glyph::Bookmark, "Bookmark", this);
+    m_bookmark_button->setEnabled(false);
+    QObject::connect(m_bookmark_button, &QAbstractButton::clicked, this, [this] {
+        if (on_bookmark)
+            on_bookmark();
     });
+    m_bookmark_button->on_held = [this] {
+        if (on_bookmark_held)
+            on_bookmark_held(*m_bookmark_button);
+    };
 
     auto* new_tab = new PhoneBarButton(PhoneBarButton::Glyph::NewTab, "New tab", this);
     QObject::connect(new_tab, &QAbstractButton::clicked, this, [this] {
@@ -234,13 +245,25 @@ PhoneBar::PhoneBar(QAction& back_action, QWidget* parent)
             on_menu(*menu);
     });
 
-    for (auto* button : { back, share, new_tab, m_tabs_button, menu })
+    for (auto* button : { back, m_bookmark_button, new_tab, m_tabs_button, menu })
         layout->addWidget(button, 1);
 }
 
 void PhoneBar::set_tab_count(int count)
 {
     m_tabs_button->set_count(count);
+}
+
+void PhoneBar::set_bookmark_state(BookmarkState state)
+{
+    m_bookmark_button->setEnabled(state != BookmarkState::NoPage);
+    m_bookmark_button->set_is_on(state == BookmarkState::Bookmarked);
+    m_bookmark_button->setAccessibleName(state == BookmarkState::Bookmarked ? "Edit bookmark" : "Bookmark");
+}
+
+QWidget& PhoneBar::bookmark_button() const
+{
+    return *m_bookmark_button;
 }
 
 QWidget& PhoneBar::tabs_button() const

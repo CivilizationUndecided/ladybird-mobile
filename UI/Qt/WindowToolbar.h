@@ -197,6 +197,7 @@ private:
     QPointer<LocationEdit> m_location_edit;
     QWidget* m_performance_monitor_row { nullptr };
     PhoneBar* m_phone_bar { nullptr };
+    QMetaObject::Connection m_phone_bookmark_connection;
     // On a phone, the buttons beside the field, which make room while the address is edited for one that cancels that.
     QWidget* m_phone_field_buttons { nullptr };
     QAbstractButton* m_cancel_editing_button { nullptr };

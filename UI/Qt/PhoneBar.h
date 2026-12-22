@@ -17,7 +17,7 @@ namespace Ladybird {
 
 class PhoneBarButton;
 
-// The row of buttons at the bottom of a window on a phone, below the address field, where a thumb reaches: back, share,
+// The row of buttons at the bottom of a window on a phone, below the address field, where a thumb reaches: back, bookmark,
 // new tab, the tabs, and the menu. Sliding along it goes to the next or the previous tab.
 class PhoneBar final : public QWidget {
     Q_OBJECT
@@ -33,13 +33,22 @@ public:
 
     void set_tab_count(int);
 
+    enum class BookmarkState : u8 {
+        NoPage,
+        NotBookmarked,
+        Bookmarked,
+    };
+    void set_bookmark_state(BookmarkState);
+
     QWidget& tabs_button() const;
+    QWidget& bookmark_button() const;
 
     // Any button is pressed.
     Function<void()> on_press;
     // Each gets the button, which its menu opens above.
     Function<void(QWidget&)> on_back_held;
-    Function<void(QWidget&)> on_share;
+    Function<void()> on_bookmark;
+    Function<void(QWidget&)> on_bookmark_held;
     Function<void()> on_new_tab;
     Function<void(QWidget&)> on_new_tab_held;
     Function<void()> on_tabs;
@@ -55,6 +64,7 @@ private:
 
     void fit_to_window();
 
+    PhoneBarButton* m_bookmark_button { nullptr };
     PhoneBarButton* m_tabs_button { nullptr };
 };
 

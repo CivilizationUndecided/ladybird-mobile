@@ -3739,7 +3739,9 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
 
         // The all-tabs list closes as another tab is selected, such as a new tab opened in front of it. Tabs opened or
         // closed behind it only change its rows.
-        if (m_all_tabs_popover && m_all_tabs_popover->isVisible())
+        // On a phone, its rows close tabs, which can make another tab the current one, and it stays open for the next.
+        auto a_tab_went_away = m_tab_bar->count() < m_all_tabs_entry_count;
+        if (m_all_tabs_popover && m_all_tabs_popover->isVisible() && !(is_on_phone() && a_tab_went_away))
             m_all_tabs_popover->close();
         update_vertical_tabs_content_separator();
         update_vertical_tabs_overlay_geometry();
@@ -5231,6 +5233,7 @@ void TabWidget::update_all_tabs_entries()
 {
     Vector<AllTabsPopover::Entry> entries;
     entries.ensure_capacity(count());
+    m_all_tabs_entry_count = count();
     for (int index = 0; index < count(); ++index) {
         auto* tab = this->tab(index);
         auto url = tab->url();

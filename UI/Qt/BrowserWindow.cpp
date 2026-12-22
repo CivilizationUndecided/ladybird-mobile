@@ -763,6 +763,24 @@ static void show_menu_above(QMenu& menu, QWidget& button)
     menu.exec(window->mapToGlobal(QPoint(x, max(0, button.mapTo(window, QPoint()).y() - size.height() - 4))));
 }
 
+static void add_share_menu(QMenu& menu, Tab& shared_tab)
+{
+    auto& share_menu = *menu.addMenu("Share");
+    QPointer<Tab> tab = &shared_tab;
+    auto address = qstring_from_ak_string(tab->url().serialize());
+    auto title = tab->title();
+    QObject::connect(share_menu.addAction("Copy Link"), &QAction::triggered, tab, [address] {
+        QGuiApplication::clipboard()->setText(address);
+    });
+    QObject::connect(share_menu.addAction("Copy Title and Link"), &QAction::triggered, tab, [address, title] {
+        QGuiApplication::clipboard()->setText(title + QStringLiteral("\n") + address);
+    });
+    QObject::connect(share_menu.addAction("Save Page as Picture"), &QAction::triggered, tab, [tab] {
+        if (tab && tab->is_loaded())
+            tab->view().take_and_save_screenshot(WebView::ViewImplementation::ScreenshotType::Full);
+    });
+}
+
 void BrowserWindow::initialize_phone_bar()
 {
     auto& bar = toolbar().phone_bar();
@@ -814,27 +832,13 @@ void BrowserWindow::initialize_phone_bar()
             open_previous_tab();
     };
 
-    bar.on_share = [this](QWidget& button) {
-        if (!m_current_tab || !m_current_tab->is_loaded())
-            return;
-        QMenu menu(this);
-        QPointer<Tab> tab = m_current_tab;
-        auto address = qstring_from_ak_string(tab->url().serialize());
-        auto title = tab->title();
-        QObject::connect(menu.addAction("Copy Link"), &QAction::triggered, this, [address] {
-            QGuiApplication::clipboard()->setText(address);
-        });
-        QObject::connect(menu.addAction("Copy Title and Link"), &QAction::triggered, this, [address, title] {
-            QGuiApplication::clipboard()->setText(title + QStringLiteral("\n") + address);
-        });
-        menu.addSeparator();
-        auto& bookmark_action = tab->view().toggle_bookmark_action();
-        QObject::connect(menu.addAction(bookmark_action.icon(), bookmark_action.toolTip()), &QAction::triggered, &bookmark_action, &QAction::trigger);
-        QObject::connect(menu.addAction("Save Page as Picture"), &QAction::triggered, this, [tab] {
-            if (tab && tab->is_loaded())
-                tab->view().take_and_save_screenshot(WebView::ViewImplementation::ScreenshotType::Full);
-        });
-        show_menu_above(menu, button);
+    bar.on_bookmark = [this] {
+        if (m_current_tab && m_current_tab->is_loaded())
+            m_current_tab->view().toggle_bookmark_action().trigger();
+    };
+    bar.on_bookmark_held = [](QWidget& button) {
+        auto& bookmarks_menu = *Application::the().bookmarks_menu();
+        show_menu_above(bookmarks_menu, button);
     };
 
     bar.on_menu = [this](QWidget& button) {
@@ -851,6 +855,7 @@ void BrowserWindow::initialize_phone_bar()
                 Application::the().set_wants_desktop_sites(checked);
                 Application::the().reload_action()->trigger();
             });
+            add_share_menu(menu, *m_current_tab);
             menu.addSeparator();
         }
         auto zoom_row = MenuZoomRow(menu, *application.zoom_out_action(), *application.reset_zoom_action(), *application.zoom_in_action(), toolbar().zoom_level_action());

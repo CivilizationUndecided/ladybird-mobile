@@ -2114,6 +2114,8 @@ void WindowToolbar::bind(Tab* tab)
         m_navigate_back_action.bind(nullptr);
         m_navigate_forward_action.bind(nullptr);
         m_zoom_level_action.bind(nullptr);
+        QObject::disconnect(m_phone_bookmark_connection);
+        m_phone_bar->set_bookmark_state(PhoneBar::BookmarkState::NoPage);
         show_location_edit(nullptr);
         m_reload_button->show_loading_at_once(false);
         if (tab)
@@ -2136,6 +2138,14 @@ void WindowToolbar::show_tab(Tab& tab)
     m_navigate_back_action.bind(&tab.view().navigate_back_action());
     m_navigate_forward_action.bind(&tab.view().navigate_forward_action());
     m_zoom_level_action.bind(&tab.view().reset_zoom_action());
+    // The star of the phone's row is filled while the page is bookmarked, as its action's icon is.
+    QObject::disconnect(m_phone_bookmark_connection);
+    auto show_bookmark_state = [this, &tab] {
+        auto is_bookmarked = Application::bookmark_store().is_bookmarked(tab.view().url());
+        m_phone_bar->set_bookmark_state(is_bookmarked ? PhoneBar::BookmarkState::Bookmarked : PhoneBar::BookmarkState::NotBookmarked);
+    };
+    m_phone_bookmark_connection = QObject::connect(&tab.view().toggle_bookmark_action(), &QAction::changed, this, show_bookmark_state);
+    show_bookmark_state();
     m_reload_button->show_loading_at_once(tab.is_loading());
     m_performance_monitor->set_stats(tab.performance_stats());
 

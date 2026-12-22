@@ -47,6 +47,8 @@ namespace Ladybird {
 
 static constexpr qreal LOCATION_BUTTON_RADIUS = 5;
 static constexpr int PHONE_SLIDE_DISTANCE = 48;
+static constexpr int PHONE_HOLD_TIME_MS = 450;
+static constexpr int PHONE_HOLD_SLOP = 12;
 static constexpr int SITE_SETTINGS_KNOB_SLIDE_DURATION_MS = 240;
 
 // A button in the field looks pressed while the panel it opened is up. The property also selects that look in the style
@@ -650,6 +652,11 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
     connect(&SystemAppearance::the(), &SystemAppearance::interface_appearance_changed, this, [this] {
         schedule_chrome_style_update();
     });
+
+    m_phone_hold_timer = new QTimer(this);
+    m_phone_hold_timer->setSingleShot(true);
+    m_phone_hold_timer->setInterval(PHONE_HOLD_TIME_MS);
+    connect(m_phone_hold_timer, &QTimer::timeout, this, &LocationEdit::finger_was_held);
 }
 
 QWidget& LocationEdit::trailing_action_button() const
@@ -733,7 +740,7 @@ void LocationEdit::slide_site_settings_knobs(qreal travel)
 // no page yet.
 void LocationEdit::update_trailing_action_visibility()
 {
-    m_trailing_action_button->setVisible(m_trailing_action_button->defaultAction() && !m_is_editing_location && !m_url_is_hidden);
+    m_trailing_action_button->setVisible(!m_is_on_phone && m_trailing_action_button->defaultAction() && !m_is_editing_location && !m_url_is_hidden);
     m_clear_button->setVisible(m_is_on_phone && m_is_editing_location && !text().isEmpty());
     update_translate_button();
     update_zoom_indicator();
@@ -1258,9 +1265,13 @@ void LocationEdit::keyPressEvent(QKeyEvent* event)
 void LocationEdit::mousePressEvent(QMouseEvent* event)
 {
     // NB: Editing starts as the finger lifts, as it may be sliding to another tab.
-    if (m_is_on_phone && !hasFocus() && event->button() == Qt::LeftButton) {
+    if (m_is_on_phone && event->button() == Qt::LeftButton) {
         m_phone_press = event->position().toPoint();
-        return;
+        m_last_phone_press = *m_phone_press;
+        m_phone_menu_opens_on_release = false;
+        m_phone_hold_timer->start();
+        if (!hasFocus())
+            return;
     }
     if (event->button() == Qt::LeftButton)
         m_word_drag.clear();
@@ -1272,10 +1283,98 @@ void LocationEdit::mouseDoubleClickEvent(QMouseEvent* event)
     QLineEdit::mouseDoubleClickEvent(event);
     if (event->button() == Qt::LeftButton && hasSelectedText())
         m_word_drag.emplace(selectionStart(), selectionEnd(), text());
+    if (m_is_on_phone && hasSelectedText()) {
+        m_phone_hold_timer->stop();
+        m_phone_menu_opens_on_release = true;
+    }
+}
+
+// Holding a finger on the address offers to copy it, or to go to a copied one. Holding it on the text being edited selects
+// the word there, and more of them as the finger moves, and offers what can be done with them as it lifts.
+void LocationEdit::finger_was_held()
+{
+    if (!m_phone_press.has_value())
+        return;
+    auto position = *m_phone_press;
+    if (!hasFocus()) {
+        m_phone_press.clear();
+        show_phone_menu();
+        return;
+    }
+
+    m_phone_menu_opens_on_release = true;
+    if (text().isEmpty())
+        return;
+    setCursorPosition(cursorPositionAt(position));
+    cursorWordBackward(false);
+    cursorWordForward(true);
+    auto selected = selectedText();
+    while (selected.size() > 1 && selected.back().isSpace()) {
+        selected.chop(1);
+        setSelection(selectionStart(), static_cast<int>(selected.size()));
+    }
+    if (hasSelectedText())
+        m_word_drag.emplace(selectionStart(), selectionEnd(), text());
+}
+
+void LocationEdit::show_phone_menu()
+{
+    if (m_context_menu)
+        delete_menu_later(*m_context_menu);
+    auto* menu = new QMenu(this);
+    m_context_menu = menu;
+
+    auto clipboard_text = QGuiApplication::clipboard()->text();
+    if (!hasFocus()) {
+        if (m_url.has_value() && !m_url_is_hidden) {
+            auto address = qstring_from_ak_string(m_url->serialize());
+            connect(menu->addAction("Copy Address"), &QAction::triggered, this, [address] {
+                QGuiApplication::clipboard()->setText(address);
+            });
+        }
+    } else {
+        if (hasSelectedText()) {
+            connect(menu->addAction("Cut"), &QAction::triggered, this, &LocationEdit::cut_selected_text);
+            connect(menu->addAction("Copy"), &QAction::triggered, this, &LocationEdit::copy_selected_text);
+        }
+        if (!clipboard_text.isEmpty())
+            connect(menu->addAction("Paste"), &QAction::triggered, this, &QLineEdit::paste);
+    }
+    if (!clipboard_text.isEmpty()) {
+        auto query = ak_string_from_qstring(clipboard_text);
+        // NB: The action would name what was copied, which is wider than the screen.
+        auto is_address = WebView::location_looks_like_url(query);
+        connect(menu->addAction(is_address ? "Paste and Go" : "Paste and Search"), &QAction::triggered, this, [this, query, clipboard_text] {
+            setText(clipboard_text);
+            m_omnibox.navigate_directly_to_query(query);
+        });
+    }
+    if (hasFocus() && !text().isEmpty() && selectedText() != text()) {
+        // What is selected now can be copied, so the menu comes back.
+        connect(menu->addAction("Select All"), &QAction::triggered, this, [this] {
+            selectAll();
+            QTimer::singleShot(0, this, &LocationEdit::show_phone_menu);
+        });
+    }
+    if (menu->isEmpty())
+        return;
+
+    menu->ensurePolished();
+    auto size = menu->sizeHint();
+    auto finger_x = m_last_phone_press.x();
+    auto x = clamp(mapTo(window(), QPoint(finger_x, 0)).x() - (size.width() / 2), 4, max(4, window()->width() - size.width() - 4));
+    auto y = max(0, mapTo(window(), QPoint()).y() - size.height() - 8);
+    execute_context_menu(*menu, window()->mapToGlobal(QPoint(x, y)));
 }
 
 void LocationEdit::mouseMoveEvent(QMouseEvent* event)
 {
+    if (m_is_on_phone && m_phone_hold_timer->isActive() && m_phone_press.has_value()) {
+        // A finger that rests on the field still moves a little, which would select a letter or two.
+        if ((event->position().toPoint() - *m_phone_press).manhattanLength() <= PHONE_HOLD_SLOP)
+            return;
+        m_phone_hold_timer->stop();
+    }
     if (m_is_on_phone && !hasFocus()) {
         if (!m_phone_press.has_value())
             return;
@@ -1307,6 +1406,12 @@ void LocationEdit::mouseMoveEvent(QMouseEvent* event)
 
 void LocationEdit::mouseReleaseEvent(QMouseEvent* event)
 {
+    m_phone_hold_timer->stop();
+    if (m_is_on_phone && hasFocus() && event->button() == Qt::LeftButton) {
+        m_phone_press.clear();
+        if (exchange(m_phone_menu_opens_on_release, false))
+            QTimer::singleShot(0, this, &LocationEdit::show_phone_menu);
+    }
     if (m_is_on_phone && !hasFocus()) {
         if (m_phone_press.has_value() && rect().contains(event->position().toPoint()))
             setFocus(Qt::OtherFocusReason);
@@ -2030,6 +2135,7 @@ void LocationEdit::set_is_on_phone(bool is_on_phone)
     style()->polish(this);
     updateGeometry();
     update_text_alignment();
+    update_trailing_action_visibility();
 }
 
 void LocationEdit::update_text_alignment()

@@ -518,6 +518,7 @@ private:
     ChromeHeaderButton* m_bookmarks_menu_button { nullptr };
     QMenu* m_bookmarks_menu { nullptr };
     AllTabsPopover* m_all_tabs_popover { nullptr };
+    int m_all_tabs_entry_count { 0 };
     bool m_all_tabs_entries_update_is_pending { false };
     Vector<SessionWindowId> m_recently_closed_unit_ids;
     LadybirdButton* m_ladybird_button { nullptr };
