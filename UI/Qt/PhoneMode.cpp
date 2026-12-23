@@ -50,6 +50,40 @@ static void set_on_phone(bool value)
     }
 }
 
+// Looks at where a window is again once it can be seen: nothing else changes about it then.
+class ExposeWatcher final : public QObject {
+public:
+    ExposeWatcher(QWidget& window, QWindow& handle)
+        : QObject(&handle)
+        , m_window(&window)
+    {
+        handle.installEventFilter(this);
+    }
+
+    virtual bool eventFilter(QObject* object, QEvent* event) override
+    {
+        if (event->type() == QEvent::Expose && static_cast<QWindow*>(object)->isExposed()) {
+            object->removeEventFilter(this);
+            setObjectName({});
+            deleteLater();
+            if (m_window)
+                follow_screen_of_window(*m_window);
+        }
+        return false;
+    }
+
+private:
+    QPointer<QWidget> m_window;
+};
+
+static void follow_screen_once_exposed(QWidget& window, QWindow& handle)
+{
+    static auto const name = QStringLiteral("ExposeWatcher");
+    if (handle.findChild<QObject*>(name, Qt::FindDirectChildrenOnly))
+        return;
+    (new ExposeWatcher(window, handle))->setObjectName(name);
+}
+
 void follow_screen_of_window(QWidget& window)
 {
     // NB: A window that moves to another screen gets its state and its size one after the other, and a new window has
@@ -57,8 +91,13 @@ void follow_screen_of_window(QWidget& window)
     static constexpr int SETTLES_AFTER_MS = 100;
     QTimer::singleShot(SETTLES_AFTER_MS, &window, [&window] {
         auto* handle = window.windowHandle();
-        if (!handle || !handle->isExposed() || window.isMinimized() || window.isFullScreen())
+        if (!handle || window.isMinimized() || window.isFullScreen())
             return;
+        if (!handle->isExposed()) {
+            // Out of sight, or the compositor is too busy with the new screen to ask for frames.
+            follow_screen_once_exposed(window, *handle);
+            return;
+        }
         set_on_phone(window_is_on_phone(window.isMaximized(), window.width(), window.height()));
     });
 }
