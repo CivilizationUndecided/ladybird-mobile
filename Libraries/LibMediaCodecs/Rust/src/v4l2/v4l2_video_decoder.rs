@@ -14,6 +14,7 @@ use ak::time::Duration;
 use libipc_rust::wire::File as IPCFile;
 use libmedia_rust::codec_id::CodecID;
 use libmedia_rust::codec_parameters::{ParsedCodec, parse_configuration_record};
+use libmedia_rust::codecs::vp9;
 use libmedia_rust::coded_frame::CodedFrame;
 use libmedia_rust::color::coding_independent_code_points::CodingIndependentCodePoints;
 use libmedia_rust::color::color_metadata::ColorMetadata;
@@ -873,6 +874,11 @@ impl VideoDecoder for V4L2VideoDecoder {
         bitstream_metadata: &VideoBitstreamMetadata,
         intent: DecodeIntent,
     ) -> DecoderErrorOr<()> {
+        // Each spatial layer is a shown frame, and only the last is meant to be displayed. The firmware does not tell which
+        // of the frames it puts out for one coded frame is which.
+        if self.codec_id == CodecID::VP9 && vp9::shown_frame_count(coded_frame.data()) > 1 {
+            return Err(unsupported("The V4L2 decoder does not decode VP9 with spatial layers"));
+        }
         let data = self.converter.convert(coded_frame)?;
         self.check_picture_format()?;
         if data.is_empty() {

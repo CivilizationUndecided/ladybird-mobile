@@ -11,8 +11,9 @@ use crate::ffmpeg::system_ffmpeg_decoders::create_system_ffmpeg_video_decoder;
 use crate::platform_features::initialize_video_decoder_server_features;
 use crate::tests::hardware_decode_test_harness::{
     HardwareDecoding, VIDEO_DECODER_SERVER_FEATURES, expect_every_frame_across_a_size_change,
-    expect_every_frame_exported, open_hardware_decoding, sample_count_of,
+    expect_every_frame_exported, open_hardware_decoding, open_video_track, sample_count_of,
 };
+use crate::tests::skip_unless_decoders_are_required;
 use libmedia_rust::decoder_error::DecoderErrorCategory;
 
 fn create_v4l2_decoder(codec_id: CodecID, codec_initialization_data: &[u8]) -> DecoderErrorOr<Box<dyn VideoDecoder>> {
@@ -305,4 +306,19 @@ fn a_damaged_stream_does_not_hang() {
         count += 1;
     }
     eprintln!("drained {count} frames of a damaged stream");
+}
+
+#[test]
+fn spatial_layers_need_another_decoder() {
+    let key_picture = open_video_track("./vp9_spatial_svc_720p.webm").next_sample();
+    let Ok(mut decoder) = create_v4l2_decoder(CodecID::VP9, key_picture.new_codec_configuration().unwrap_or_default())
+    else {
+        skip_unless_decoders_are_required(format_args!("No V4L2 decoder for VP9"));
+        return;
+    };
+    let result = decoder.receive_coded_data(&key_picture, DecodeIntent::Output);
+    assert_eq!(
+        result.map_err(|error| error.category()),
+        Err(DecoderErrorCategory::NotImplemented)
+    );
 }
