@@ -654,7 +654,8 @@ Hub::UIInfo Application::current_ui_info() const
     info.scrolls_elastically = platform_scrolls_elastically();
     info.scrollbar_track_press_jumps = platform_scrollbar_track_press_jumps();
     info.scrollbars_always_shown = platform_scrollbars_always_shown();
-    info.is_on_phone = is_on_phone() && !m_wants_desktop_sites;
+    info.is_on_phone = is_on_phone();
+    info.wants_desktop_sites = m_wants_desktop_sites;
     info.prefers_reduced_motion = platform_prefers_reduced_motion();
     info.prefers_more_contrast = platform_prefers_more_contrast();
     info.preferred_languages = platform_preferred_languages();

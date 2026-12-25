@@ -560,6 +560,8 @@ public:
     void set_user_agent_string(String);
     // Whether the browser's windows are on a phone's own screen, as opposed to a monitor plugged into the phone.
     void set_is_on_phone(bool);
+    // The same for the compositor, which pages that are asked for as on a computer change nothing about.
+    void set_rasters_for_phone(bool);
     void set_navigator_compatibility_mode(Web::NavigatorCompatibilityMode);
     bool scripting_enabled() const { return m_scripting_enabled; }
     void set_scripting_enabled(bool);
@@ -1057,6 +1059,7 @@ private:
     Web::CSS::PreferredMotion m_motion { Web::CSS::PreferredMotion::Auto };
     String m_user_agent_string;
     bool m_is_on_phone { false };
+    bool m_rasters_for_phone { false };
     Web::NavigatorCompatibilityMode m_navigator_compatibility_mode { Web::default_navigator_compatibility_mode };
     bool m_scripting_enabled { true };
     bool m_blocks_pop_ups { true };

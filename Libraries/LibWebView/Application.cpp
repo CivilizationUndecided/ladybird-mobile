@@ -3431,6 +3431,7 @@ ErrorOr<void> Application::launch_compositor_process()
     m_compositor_presentation_client = presentation_channel.connection;
     m_compositor_presentation_id = presentation_id.value();
     m_compositor_presentation_client->async_set_scrollbar_track_press_jumps(platform_scrollbar_track_press_jumps());
+    m_compositor_presentation_client->async_set_rasters_for_phone(m_rasters_for_phone);
     platform_scrollbar_visibility_changed();
     send_motion_preference_to_compositor();
     m_compositor_presentation_client->on_death = [this, presentation_client = m_compositor_presentation_client->make_weak_ptr<CompositorPresentationClient>()] {
@@ -4425,6 +4426,7 @@ static StringView default_user_agent(bool is_on_phone)
 void Application::initialize_page_options()
 {
     m_is_on_phone = Core::Environment::get("LADYBIRD_MOBILE"sv) == "1"sv;
+    m_rasters_for_phone = m_is_on_phone;
     m_user_agent_string = MUST(String::from_utf8(m_web_content_options.user_agent_preset.has_value()
             ? *WebView::user_agents.get(*m_web_content_options.user_agent_preset)
             : default_user_agent(m_is_on_phone)));
@@ -4521,6 +4523,15 @@ void Application::set_is_on_phone(bool is_on_phone)
     });
     if (has_default_user_agent)
         set_user_agent_string(MUST(String::from_utf8(default_user_agent(is_on_phone))));
+}
+
+void Application::set_rasters_for_phone(bool rasters_for_phone)
+{
+    if (m_rasters_for_phone == rasters_for_phone)
+        return;
+    m_rasters_for_phone = rasters_for_phone;
+    if (m_compositor_presentation_client)
+        m_compositor_presentation_client->async_set_rasters_for_phone(rasters_for_phone);
 }
 
 static void send_debug_switch_to_every_view(StringView request, bool on)

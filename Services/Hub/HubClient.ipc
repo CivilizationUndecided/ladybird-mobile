@@ -310,6 +310,7 @@ struct Hub::UIInfo {
     bool scrollbar_track_press_jumps;
     bool scrollbars_always_shown;
     bool is_on_phone;
+    bool wants_desktop_sites;
     bool prefers_reduced_motion;
     bool prefers_more_contrast;
     Vector<String> preferred_languages;

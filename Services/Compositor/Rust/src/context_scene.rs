@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::io::Write;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 pub struct PreparedVisualContextTree {
@@ -105,15 +106,18 @@ pub struct RasterOfFrame {
 const SCALE_ROUNDING_OF_RASTER_TO_FRAME: f32 = 1e-4;
 const LARGEST_RASTER_SCALE: i32 = 8;
 
-/// Whether frames raster for a phone, which LADYBIRD_MOBILE=1 says: Its screen has so many pixels, on a GPU that has so
-/// little power, that rastering a page at a larger scale takes several frames, but so small ones that a raster scaled up
-/// by a half looks sharp.
+static RASTERS_FOR_PHONE: AtomicBool = AtomicBool::new(false);
+
+/// Whether frames raster for a phone's own screen, which the browser says: The screen has so many pixels, on a GPU that
+/// has so little power, that rastering a page at a larger scale takes several frames, but so small ones that a raster
+/// scaled up by a half looks sharp.
 pub(crate) fn rasters_for_phone() -> bool {
-    static RASTERS_FOR_PHONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *RASTERS_FOR_PHONE.get_or_init(|| {
-        std::env::var_os("LADYBIRD_MOBILE").is_some_and(|value| value == "1")
-            && std::env::var_os("LADYBIRD_OLD_PINCH").is_none()
-    })
+    RASTERS_FOR_PHONE.load(Ordering::Relaxed)
+}
+
+/// See [`rasters_for_phone`]. Frames follow it from the next zoom on.
+pub(crate) fn set_rasters_for_phone(rasters_for_phone: bool) {
+    RASTERS_FOR_PHONE.store(rasters_for_phone, Ordering::Relaxed);
 }
 
 /// The raster scale of frames that show the page zoomed by `zoom` at rest: the smallest power of two the zoom does not

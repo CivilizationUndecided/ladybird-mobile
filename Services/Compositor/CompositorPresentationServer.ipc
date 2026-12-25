@@ -12,6 +12,8 @@ endpoint CompositorPresentationServer
     take_frame_snapshot(Web::CompositorContextId context_id) => async (Optional<Gfx::ShareableBitmap> snapshot)
     [RustReceiver] set_scrollbar_track_press_jumps(bool jumps) =|
     [RustReceiver] set_scrollbars_always_shown(bool always_shown) =|
+    // Whether the windows are on a phone's own screen rather than on a monitor plugged into it.
+    [RustReceiver] set_rasters_for_phone(bool rasters_for_phone) =|
     // Whether the user's scrolls jump to their destinations rather than animating there.
     [RustReceiver] set_reduces_motion(bool reduces_motion) =|
 }
