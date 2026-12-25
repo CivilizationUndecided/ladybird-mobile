@@ -858,7 +858,8 @@ double PageClient::compute_viewport_fit_scale() const
         return 1.0;
     if (document->content_type() != u"text/html"sv && document->content_type() != u"application/xhtml+xml"sv)
         return 1.0;
-    auto screen_width = m_viewport_size.width().value() / (m_device_pixel_ratio * m_zoom_level);
+    // NB: The zoom of the browser stays out of this, or it would be scaled away again.
+    auto screen_width = m_viewport_size.width().value() / m_device_pixel_ratio;
     double layout_width = default_layout_width;
     if (auto meta = document->viewport_meta(); meta.has_value()) {
         if (meta->device_width)
@@ -895,7 +896,6 @@ void PageClient::set_zoom_level(double zoom_level)
     auto previous_device_pixels_per_css_pixel = device_pixels_per_css_pixel();
     auto zoom_level_changed = m_zoom_level != zoom_level;
     m_zoom_level = zoom_level;
-    m_viewport_fit_scale = compute_viewport_fit_scale();
     if (m_pending_browser_zoom == zoom_level)
         m_pending_browser_zoom.clear();
     // A local root another page's document embeds is sized by that page again at the new zoom level.
