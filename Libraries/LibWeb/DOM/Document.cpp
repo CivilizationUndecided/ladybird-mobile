@@ -13,6 +13,7 @@
 #include <AK/AnyOf.h>
 #include <AK/CharacterTypes.h>
 #include <AK/Debug.h>
+#include <AK/GenericLexer.h>
 #include <AK/InsertionSort.h>
 #include <AK/JsonObjectSerializer.h>
 #include <AK/NeverDestroyed.h>
@@ -2635,6 +2636,39 @@ void Document::set_supported_color_schemes(Optional<Vector<Utf16FlyString>> supp
     set_needs_media_query_evaluation();
 }
 
+// https://drafts.csswg.org/css-viewport/#parsing-algorithm
+static Document::ViewportMeta parse_viewport_meta(StringView content)
+{
+    auto ends_word = [](char c) { return is_ascii_space(c) || c == ',' || c == ';' || c == '='; };
+
+    Document::ViewportMeta meta;
+    GenericLexer lexer { content };
+    while (!lexer.is_eof()) {
+        lexer.ignore_while(ends_word);
+        auto name = lexer.consume_until(ends_word);
+        lexer.ignore_until([](char c) { return c == ',' || c == ';' || c == '='; });
+        if (!lexer.consume_specific('='))
+            continue;
+        lexer.ignore_while([](char c) { return is_ascii_space(c) || c == '='; });
+        auto value = lexer.consume_until(ends_word);
+
+        // NB: A number counts up to the first character that is not part of it, as in "320px".
+        auto number = GenericLexer { value }.consume_while([](char c) { return is_ascii_digit(c) || c == '.'; }).to_number<double>();
+        if (number.has_value() && *number <= 0)
+            number.clear();
+        if (name.equals_ignoring_ascii_case("width"sv)) {
+            if (value.equals_ignoring_ascii_case("device-width"sv))
+                meta.device_width = true;
+            else if (number.has_value())
+                meta.width = number;
+        } else if (name.equals_ignoring_ascii_case("initial-scale"sv)) {
+            if (number.has_value())
+                meta.initial_scale = number;
+        }
+    }
+    return meta;
+}
+
 // https://drafts.csswg.org/css-viewport/#viewport-meta: the first meta name=viewport with content, in tree order.
 Optional<Document::ViewportMeta> Document::viewport_meta() const
 {
@@ -2643,25 +2677,8 @@ Optional<Document::ViewportMeta> Document::viewport_meta() const
         auto content = element.attribute(HTML::AttributeNames::content);
         if (!element.name().has_value() || !element.name()->equals_ignoring_ascii_case(u"viewport"sv) || !content.has_value())
             return TraversalDecision::Continue;
-        ViewportMeta meta;
         auto text = content->to_utf8_but_should_be_ported_to_utf16();
-        for (auto part : text.bytes_as_string_view().split_view_if([](char c) { return c == ',' || c == ';'; })) {
-            auto key_value = part.split_view('=');
-            if (key_value.size() != 2)
-                continue;
-            auto key = key_value[0].trim_whitespace();
-            auto value = key_value[1].trim_whitespace();
-            if (key.equals_ignoring_ascii_case("width"sv)) {
-                if (value.equals_ignoring_ascii_case("device-width"sv))
-                    meta.device_width = true;
-                else if (auto number = value.to_number<double>(TrimWhitespace::Yes); number.has_value() && *number > 0)
-                    meta.width = *number;
-            } else if (key.equals_ignoring_ascii_case("initial-scale"sv)) {
-                if (auto number = value.to_number<double>(TrimWhitespace::Yes); number.has_value() && *number > 0)
-                    meta.initial_scale = *number;
-            }
-        }
-        result = meta;
+        result = parse_viewport_meta(text);
         return TraversalDecision::Break;
     });
     return result;
