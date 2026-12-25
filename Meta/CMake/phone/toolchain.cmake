@@ -2,14 +2,14 @@
 #
 # The compilers are wrappers (tools/bin/aarch64-linux-gnu-clang{,++} in the oneplus tree) that pass
 # --target, --sysroot and -fuse-ld=lld, so every build system vcpkg drives sees a plain aarch64 compiler.
-# PHONE_TOOLS and PHONE_SYSROOT come from the environment (tools/ladybird-cross sets them).
+# PHONE_TOOLS and PHONE_SYSROOT come from the environment (tools/ladybird-next-cross sets them).
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 
 set(PHONE_TOOLS "$ENV{PHONE_TOOLS}")
 set(PHONE_SYSROOT "$ENV{PHONE_SYSROOT}")
 if (NOT PHONE_TOOLS OR NOT PHONE_SYSROOT)
-    message(FATAL_ERROR "PHONE_TOOLS and PHONE_SYSROOT must be set (use tools/ladybird-cross)")
+    message(FATAL_ERROR "PHONE_TOOLS and PHONE_SYSROOT must be set (use tools/ladybird-next-cross)")
 endif()
 
 set(CMAKE_SYSROOT "${PHONE_SYSROOT}")
