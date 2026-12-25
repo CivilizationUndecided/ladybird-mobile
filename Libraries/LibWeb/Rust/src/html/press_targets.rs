@@ -8,11 +8,12 @@
 
 use std::collections::HashSet;
 
-use crate::css::css_enums::keyword;
+use crate::css::css_enums::{keyword, overflow};
 use crate::css::css_pixels::CssPixelPoint;
 use crate::css::property_metadata::property_id;
 use crate::css::style::computed_style_read::computed_style_value;
 use crate::css::style_value::StyleValueData;
+use crate::css::style_value_arc::StyleValueArc;
 use crate::dom::editability::is_editable_or_editing_host;
 use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_FILE_UPLOAD;
@@ -28,7 +29,7 @@ use crate::html::media_controls;
 use crate::html::text_control::is_text_control;
 use crate::stage::MainThread;
 
-/// The keywords of touch-action that let the browser scroll.
+/// The keywords of touch-action that let the browser scroll: sideways, then up and down.
 const PAN_KEYWORDS: [u16; 6] = [
     keyword::PAN_X,
     keyword::PAN_LEFT,
@@ -101,41 +102,70 @@ pub(super) fn middle_press_may_scroll(main_thread: &MainThread<'_>, node: NodeRe
     })
 }
 
-/// Whether the touch-action of the element under a finger, or of one around it, leaves a drag by `movement` to the page.
-/// https://w3c.github.io/pointerevents/#the-touch-action-css-property
+/// What the style of an element under a finger says about drags.
+struct DragStyle {
+    touch_action: StyleValueArc,
+    /// Whether a finger scrolls the content of the element sideways, or up and down.
+    scrolls_sideways: bool,
+    scrolls_vertically: bool,
+}
+
+/// Whether touch-action leaves a drag by `movement` that starts at `touched_node` to the page.
 pub(super) fn touch_action_keeps_drag_from_browser(
     main_thread: &MainThread<'_>,
     touched_node: NodeRef,
     movement: CssPixelPoint,
 ) -> bool {
-    let is_sideways = movement.x.raw_value().unsigned_abs() > movement.y.raw_value().unsigned_abs();
-    let pans = if is_sideways {
-        [keyword::PAN_X, keyword::PAN_LEFT, keyword::PAN_RIGHT]
-    } else {
-        [keyword::PAN_Y, keyword::PAN_UP, keyword::PAN_DOWN]
-    };
-    shadow_including_inclusive_ancestors(touched_node)
+    let styles = shadow_including_inclusive_ancestors(touched_node)
         .filter(|node| node.is_element())
         .filter_map(|element| {
-            computed_style_value(as_element(main_thread, element).installed_style()?, property_id::TOUCH_ACTION)
-        })
-        .any(|action| {
-            let allows = |expected: &[u16]| match &*action {
-                StyleValueData::Keyword { keyword } => expected.contains(keyword),
-                StyleValueData::ValueList { values, .. } => values.as_slice().iter().any(|value| {
-                    matches!(value.optional_data(), Some(StyleValueData::Keyword { keyword }) if expected.contains(keyword))
-                }),
-                _ => false,
-            };
-            if allows(&[keyword::AUTO, keyword::MANIPULATION]) {
-                return false;
-            }
-            // NB: A finger that has yet to move is kept only where it may pan no way at all.
-            if movement.is_zero() {
-                return !allows(&PAN_KEYWORDS);
-            }
-            !allows(&pans)
-        })
+            let style = as_element(main_thread, element).installed_style()?;
+            let values = style.computed_values();
+            // NB: The overflow of the body is mostly that of the viewport, which is outside the root element.
+            let is_body = element.class_id() == NodeClassId::HTMLBodyElement;
+            let scrolls = |overflow_value: u8| !is_body && matches!(overflow_value, overflow::AUTO | overflow::SCROLL);
+            Some(DragStyle {
+                touch_action: computed_style_value(style, property_id::TOUCH_ACTION)?,
+                scrolls_sideways: scrolls(values.overflow_x()),
+                scrolls_vertically: scrolls(values.overflow_y()),
+            })
+        });
+    styles_keep_drag_from_browser(styles, movement)
+}
+
+/// Whether one of the elements whose `styles` these are, from the touched one outward, forbids the browser to pan by
+/// `movement`. Those outside the one that would scroll have no say.
+/// https://w3c.github.io/pointerevents/#the-touch-action-css-property
+fn styles_keep_drag_from_browser(styles: impl Iterator<Item = DragStyle>, movement: CssPixelPoint) -> bool {
+    let is_sideways = movement.x.raw_value().unsigned_abs() > movement.y.raw_value().unsigned_abs();
+    // NB: A finger that has yet to move is kept only where it may pan no way at all.
+    let (pans, may_go_sideways, may_go_vertically) = if movement.is_zero() {
+        (&PAN_KEYWORDS[..], true, true)
+    } else if is_sideways {
+        (&PAN_KEYWORDS[..3], true, false)
+    } else {
+        (&PAN_KEYWORDS[3..], false, true)
+    };
+    let is_allowed = |value: &StyleValueData| {
+        matches!(value, StyleValueData::Keyword { keyword }
+            if matches!(*keyword, keyword::AUTO | keyword::MANIPULATION) || pans.contains(keyword))
+    };
+    for style in styles {
+        let allows_drag = match &*style.touch_action {
+            StyleValueData::ValueList { values, .. } => values
+                .as_slice()
+                .iter()
+                .any(|value| value.optional_data().is_some_and(is_allowed)),
+            value => is_allowed(value),
+        };
+        if !allows_drag {
+            return true;
+        }
+        if (may_go_sideways && style.scrolls_sideways) || (may_go_vertically && style.scrolls_vertically) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Whether a click of the middle button on `node` pastes the primary selection into it.
@@ -275,6 +305,8 @@ pub(crate) fn context_menu_url_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::css::css_pixels::CssPixels;
+    use crate::css::style_value::{RetainedStyleValueData, RetainedStyleValueDataList};
     use crate::dom::node_core::NodeType;
     use crate::dom::test_tree::character_data;
 
@@ -282,6 +314,67 @@ mod tests {
         let main_thread = MainThread::for_test();
         let text = character_data(&main_thread, NodeType::TEXT_NODE, data);
         context_menu_url_token(&main_thread, NodeRef::from(text), offset)
+    }
+
+    fn drag_style(keywords: &[u16], scrolls_sideways: bool, scrolls_vertically: bool) -> DragStyle {
+        let keyword_value = |keyword: u16| StyleValueArc::new(StyleValueData::Keyword { keyword });
+        let touch_action = match keywords {
+            [keyword] => keyword_value(*keyword),
+            keywords => StyleValueArc::new(StyleValueData::ValueList {
+                values: RetainedStyleValueDataList::from_retained_values(
+                    keywords
+                        .iter()
+                        .map(|keyword| RetainedStyleValueData::from_arc(keyword_value(*keyword)))
+                        .collect(),
+                ),
+                separator: 0,
+                collapsible: false,
+            }),
+        };
+        DragStyle {
+            touch_action,
+            scrolls_sideways,
+            scrolls_vertically,
+        }
+    }
+
+    fn keeps(styles: impl IntoIterator<Item = DragStyle>, x: i64, y: i64) -> bool {
+        styles_keep_drag_from_browser(
+            styles.into_iter(),
+            CssPixelPoint::new(CssPixels::from_integer(x), CssPixels::from_integer(y)),
+        )
+    }
+
+    #[test]
+    fn a_list_scrolls_inside_a_page_that_keeps_other_drags() {
+        let page = || drag_style(&[keyword::NONE], false, false);
+        let list = |keyword: u16| {
+            [
+                drag_style(&[keyword::AUTO], false, false),
+                drag_style(&[keyword], false, true),
+                page(),
+            ]
+        };
+        for keyword in [keyword::AUTO, keyword::PAN_Y] {
+            assert!(!keeps(list(keyword), 0, 0));
+            assert!(!keeps(list(keyword), 3, -20));
+            // The list does not scroll sideways, so the page has its say.
+            assert!(keeps(list(keyword), 20, 3));
+        }
+        assert!(keeps(list(keyword::NONE), 0, 0));
+        assert!(keeps(list(keyword::NONE), 0, 20));
+        assert!(keeps([drag_style(&[keyword::AUTO], false, false), page()], 0, 20));
+    }
+
+    #[test]
+    fn touch_action_keeps_the_drags_it_does_not_name() {
+        let style = |keywords: &[u16]| [drag_style(keywords, false, false)];
+        assert!(!keeps(style(&[keyword::MANIPULATION]), 20, 0));
+        assert!(!keeps(style(&[keyword::PAN_X]), 0, 0));
+        assert!(!keeps(style(&[keyword::PAN_X]), 20, 0));
+        assert!(keeps(style(&[keyword::PAN_X]), 0, 20));
+        assert!(!keeps(style(&[keyword::PAN_X, keyword::PAN_Y]), 0, 20));
+        assert!(keeps(style(&[keyword::PINCH_ZOOM]), 0, 0));
     }
 
     #[test]
