@@ -245,7 +245,11 @@ fn held_frames_make_the_decoder_wait() {
 
 #[test]
 fn streams_the_gpu_could_not_sample_are_left_to_other_decoders() {
-    // Anything but a refusal would make this panic.
+    V4L2DecoderDevice::find_for_process();
+    if V4L2DecoderDevice::the().is_none() {
+        skip_unless_decoders_are_required("No V4L2 decoder");
+        return;
+    }
     for (path, codec_id) in [
         ("./hevc_10bit.mp4", CodecID::H265),
         ("./h264_422.mp4", CodecID::H264),

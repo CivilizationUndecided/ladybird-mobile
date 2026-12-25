@@ -21,7 +21,6 @@ pub const FIELD_NONE: u32 = 1;
 pub const BUF_FLAG_ERROR: u32 = 0x0000_0040;
 pub const BUF_FLAG_LAST: u32 = 0x0010_0000;
 
-pub const EVENT_EOS: u32 = 2;
 pub const EVENT_SOURCE_CHANGE: u32 = 5;
 
 pub const DEC_CMD_STOP: u32 = 1;
