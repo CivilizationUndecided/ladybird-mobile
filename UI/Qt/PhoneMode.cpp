@@ -37,7 +37,7 @@ static void set_on_phone(bool value)
 
     // Pages hear of it from the Hub.
     Application::the().phone_mode_changed();
-    SystemAppearance::the().follow_monitor_desktop();
+    SystemAppearance::the().follow_kite_settings();
 
     for (auto* widget : QApplication::allWidgets()) {
         if (auto* window = qobject_cast<BrowserWindow*>(widget))

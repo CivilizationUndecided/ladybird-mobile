@@ -41,9 +41,9 @@ public:
     void apply_interface_theme(WebView::ThemePreference);
     void apply_color_theme(WebView::ColorTheme);
 
-    // Takes in whether kite's desktop, on a monitor plugged into the phone, is light or dark. Called when the browser
-    // moves between the phone and the monitor; the settings file of kite is watched from then on.
-    void follow_monitor_desktop();
+    // Takes in kite's accent color, and whether its desktop, on a monitor plugged into the phone, is light or dark.
+    // Called when the browser moves between the phone and the monitor, and when kite's settings file changes.
+    void follow_kite_settings();
 
 #if defined(AK_OS_LINUX)
     static void read_cursor_settings(bool is_flatpak, QString const& platform);

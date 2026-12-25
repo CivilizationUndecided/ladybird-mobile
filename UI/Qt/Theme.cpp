@@ -662,8 +662,9 @@ QColor selected_row()
     return is_dark() ? rgb(0x2463b8) : primary();
 }
 
-// The logomark clears 3:1 on both the strip and the toolbar, and 4.5:1 in a tinted theme, as the Ladybird button sits
-// on either, depending on where the tabs are.
+// The logomark is in the accent color of the theme or else of the desktop, and in its own colors without one. Those
+// clear 3:1 on both the strip and the toolbar, and an accent 4.5:1, as the Ladybird button sits on either, depending on
+// where the tabs are.
 LogomarkColors logomark()
 {
     auto adjustment = is_dark() ? Adjustment::Lighten : Adjustment::Darken;
@@ -671,12 +672,13 @@ LogomarkColors logomark()
         color = with_contrast(color, chrome().strip, minimum_ratio, adjustment);
         return with_contrast(color, chrome().toolbar, minimum_ratio, adjustment);
     };
-    if (!s_color_theme.accent.has_value()) {
+    auto const& accent = s_color_theme.accent.has_value() ? s_color_theme.accent : s_desktop_accent;
+    if (!accent.has_value()) {
         if (is_dark())
             return { with_contrast_on_chrome(rgb(0x8fa8ff), 3), with_contrast_on_chrome(rgb(0xb68cff), 3) };
         return { with_contrast_on_chrome(rgb(0x301c7b), 3), with_contrast_on_chrome(rgb(0x8966e4), 3) };
     }
-    auto color = with_contrast_on_chrome(*s_color_theme.accent, 4.5f);
+    auto color = with_contrast_on_chrome(*accent, 4.5f);
     return { color, color };
 }
 

@@ -62,11 +62,18 @@ static void notify_widgets_of_palette_change()
     }
 }
 
+static bool is_on_kite();
+static QColor kite_accent();
+
 SystemAppearance::SystemAppearance()
 {
 #if defined(AK_OS_LINUX)
     read_cursor_settings(FileSystem::exists("/.flatpak-info"sv), QGuiApplication::platformName());
 #endif
+    if (is_on_kite()) {
+        watch_kite_settings();
+        Theme::set_desktop_accent(kite_accent());
+    }
     Theme::set_monitor_desktop_is_dark(query_monitor_desktop_is_dark());
     m_prefers_dark = query_system_prefers_dark();
 
@@ -91,19 +98,70 @@ static QString kite_settings_path()
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/kite/settings.conf");
 }
 
-// The file has a "key = value" on each line. Without the key, the desktop is light.
-static bool kite_desktop_is_dark()
+static bool is_on_kite()
+{
+    return qEnvironmentVariable("XDG_CURRENT_DESKTOP") == QStringLiteral("kite");
+}
+
+// The file has a "key = value" on each line. A missing key gives an empty value.
+static QByteArray kite_setting(QByteArrayView key)
 {
     QFile file(kite_settings_path());
     if (!file.open(QIODevice::ReadOnly))
-        return false;
-    bool is_dark = false;
+        return {};
+    QByteArray value;
     for (auto const& line : file.readAll().split('\n')) {
         auto separator = line.indexOf('=');
-        if (separator >= 0 && line.left(separator).trimmed() == "desktop_theme")
-            is_dark = line.mid(separator + 1).trimmed() == "dark";
+        if (separator >= 0 && line.left(separator).trimmed() == key)
+            value = line.mid(separator + 1).trimmed();
     }
-    return is_dark;
+    return value;
+}
+
+struct KiteAccent {
+    char const* name;
+    QRgb color;
+};
+
+// kite's palette (metro-tokens, ACCENTS). A setting that is not in it is a color as "#rrggbb", and anything else is
+// cobalt, as in kite.
+static constexpr Array<KiteAccent, 20> KITE_ACCENTS { {
+    { "lime", 0xffa4c400 },
+    { "green", 0xff60a917 },
+    { "emerald", 0xff008a00 },
+    { "teal", 0xff00aba9 },
+    { "cyan", 0xff1ba1e2 },
+    { "cobalt", 0xff0050ef },
+    { "indigo", 0xff6a00ff },
+    { "violet", 0xffaa00ff },
+    { "pink", 0xfff472d0 },
+    { "magenta", 0xffd80073 },
+    { "crimson", 0xffa20025 },
+    { "red", 0xffe51400 },
+    { "orange", 0xfffa6800 },
+    { "amber", 0xfff0a30a },
+    { "yellow", 0xffe3c800 },
+    { "brown", 0xff825a2c },
+    { "olive", 0xff6d8764 },
+    { "steel", 0xff647687 },
+    { "mauve", 0xff76608a },
+    { "taupe", 0xff87794e },
+} };
+
+static QColor kite_accent()
+{
+    auto setting = kite_setting("accent").toLower();
+    for (auto const& accent : KITE_ACCENTS) {
+        if (setting == accent.name)
+            return QColor::fromRgb(accent.color);
+    }
+    if (setting.startsWith('#'))
+        setting.remove(0, 1);
+    bool is_number = false;
+    auto color = setting.toUInt(&is_number, 16);
+    if (is_number && setting.size() == 6)
+        return QColor::fromRgb(color);
+    return QColor::fromRgb(0x0050ef);
 }
 
 void SystemAppearance::watch_kite_settings()
@@ -111,8 +169,8 @@ void SystemAppearance::watch_kite_settings()
     auto path = kite_settings_path();
     if (!m_kite_settings_watcher) {
         m_kite_settings_watcher = new QFileSystemWatcher(this);
-        QObject::connect(m_kite_settings_watcher, &QFileSystemWatcher::fileChanged, this, &SystemAppearance::follow_monitor_desktop);
-        QObject::connect(m_kite_settings_watcher, &QFileSystemWatcher::directoryChanged, this, &SystemAppearance::follow_monitor_desktop);
+        QObject::connect(m_kite_settings_watcher, &QFileSystemWatcher::fileChanged, this, &SystemAppearance::follow_kite_settings);
+        QObject::connect(m_kite_settings_watcher, &QFileSystemWatcher::directoryChanged, this, &SystemAppearance::follow_kite_settings);
     }
     // NB: The folder tells of a file that was replaced, and the file of one that was written to. A watch on a file ends
     //     when the file is replaced, so the new file needs another.
@@ -126,15 +184,23 @@ void SystemAppearance::watch_kite_settings()
 
 Optional<bool> SystemAppearance::query_monitor_desktop_is_dark()
 {
-    if (is_on_phone() || qEnvironmentVariable("XDG_CURRENT_DESKTOP") != QStringLiteral("kite"))
+    if (is_on_phone() || !is_on_kite())
         return {};
-    // NB: Watching comes first, so that a change while the file is read is not missed.
-    watch_kite_settings();
-    return kite_desktop_is_dark();
+    // Without the setting, the desktop is light.
+    return kite_setting("desktop_theme") == "dark";
 }
 
-void SystemAppearance::follow_monitor_desktop()
+void SystemAppearance::follow_kite_settings()
 {
+    if (is_on_kite()) {
+        // NB: Watching comes first, so that a change while the file is read is not missed.
+        watch_kite_settings();
+        if (auto accent = kite_accent(); accent != Theme::desktop_accent()) {
+            Theme::set_desktop_accent(accent);
+            notify_widgets_of_palette_change();
+        }
+    }
+
     auto is_dark_desktop = query_monitor_desktop_is_dark();
     if (is_dark_desktop == Theme::monitor_desktop_is_dark())
         return;

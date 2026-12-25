@@ -37,6 +37,8 @@ the earlier version, with an interface of its own.
 - **Pulling a page down** from its top loads it again (`UI/Qt/PullToRefresh.cpp`). The compositor says when a finger pulls
   with nothing further up to scroll to, so a list within the page that can still scroll does not count.
 - **Popovers fit the screen**: those of extensions, the downloads, the list of tabs, the find bar and the prompts.
+- **kite's accent color** (`accent` in `~/.config/kite/settings.conf`) is that of the interface and of the logomark on the
+  Ladybird button, unless a theme is chosen in Ladybird's settings (`UI/Qt/SystemAppearance.cpp`). It changes at once.
 - **The interface**: taller menu rows, lists that scroll by touch, no feedback button in the toolbar (the
   settings can show it), and no window buttons in a maximized window.
 
