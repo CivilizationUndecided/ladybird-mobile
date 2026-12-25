@@ -1666,7 +1666,6 @@ public:
     {
         setText("Cancel");
         setFocusPolicy(Qt::NoFocus);
-        setAttribute(Qt::WA_StyledBackground, false);
         auto font = this->font();
         font.setPixelSize(15);
         setFont(font);
@@ -1771,8 +1770,6 @@ void WindowToolbar::lay_out_on_phone()
 
     toolbar_layout->addWidget(m_phone_field_buttons, 0, Qt::AlignVCenter);
     toolbar_layout->addWidget(m_cancel_editing_button, 0, Qt::AlignVCenter);
-    m_phone_field_buttons->show();
-    m_cancel_editing_button->hide();
 
     m_sidebar_slot->hide();
     m_trailing_sidebar_slot->hide();
@@ -2115,7 +2112,7 @@ void WindowToolbar::bind(Tab* tab)
         m_navigate_forward_action.bind(nullptr);
         m_zoom_level_action.bind(nullptr);
         QObject::disconnect(m_phone_bookmark_connection);
-        m_phone_bar->set_bookmark_state(PhoneBar::BookmarkState::NoPage);
+        m_phone_bar->set_page_is_bookmarked(false);
         show_location_edit(nullptr);
         m_reload_button->show_loading_at_once(false);
         if (tab)
@@ -2141,8 +2138,7 @@ void WindowToolbar::show_tab(Tab& tab)
     // The star of the phone's row is filled while the page is bookmarked, as its action's icon is.
     QObject::disconnect(m_phone_bookmark_connection);
     auto show_bookmark_state = [this, &tab] {
-        auto is_bookmarked = Application::bookmark_store().is_bookmarked(tab.view().url());
-        m_phone_bar->set_bookmark_state(is_bookmarked ? PhoneBar::BookmarkState::Bookmarked : PhoneBar::BookmarkState::NotBookmarked);
+        m_phone_bar->set_page_is_bookmarked(Application::bookmark_store().is_bookmarked(tab.view().url()));
     };
     m_phone_bookmark_connection = QObject::connect(&tab.view().toggle_bookmark_action(), &QAction::changed, this, show_bookmark_state);
     show_bookmark_state();

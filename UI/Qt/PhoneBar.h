@@ -32,15 +32,8 @@ public:
     PhoneBar(QAction& back_action, QWidget* parent);
 
     void set_tab_count(int);
+    void set_page_is_bookmarked(bool);
 
-    enum class BookmarkState : u8 {
-        NoPage,
-        NotBookmarked,
-        Bookmarked,
-    };
-    void set_bookmark_state(BookmarkState);
-
-    QWidget& tabs_button() const;
     QWidget& bookmark_button() const;
 
     // Any button is pressed.

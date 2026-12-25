@@ -816,11 +816,8 @@ void BrowserWindow::initialize_phone_bar()
         });
         if (tab_count() > 1) {
             QObject::connect(menu.addAction("Close Other Tabs"), &QAction::triggered, this, [this] {
-                auto* kept = m_current_tab;
-                for (int index = tab_count() - 1; index >= 0; --index) {
-                    if (auto* tab = tab_at(index); tab != kept && !tab->is_pinned())
-                        request_to_close_tab(index);
-                }
+                if (m_current_tab)
+                    request_to_close_tabs(*m_current_tab, TabsToClose::Other);
             });
         }
         menu.addAction(Application::the().reopen_recently_closed_tab_action());

@@ -5012,7 +5012,6 @@ void TabWidget::rebuild_layout()
     update_tab_chrome_visibility();
     update_tab_layout();
     place_toolbar_sidebar_buttons();
-    update_phone_bar();
     m_main_layout->activate();
     place_toolbar_over_page_column();
 }

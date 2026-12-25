@@ -253,20 +253,15 @@ void PhoneBar::set_tab_count(int count)
     m_tabs_button->set_count(count);
 }
 
-void PhoneBar::set_bookmark_state(BookmarkState state)
+void PhoneBar::set_page_is_bookmarked(bool is_bookmarked)
 {
-    m_bookmark_button->set_is_on(state == BookmarkState::Bookmarked);
-    m_bookmark_button->setAccessibleName(state == BookmarkState::Bookmarked ? "Bookmarks, page is bookmarked" : "Bookmarks");
+    m_bookmark_button->set_is_on(is_bookmarked);
+    m_bookmark_button->setAccessibleName(is_bookmarked ? "Bookmarks, page is bookmarked" : "Bookmarks");
 }
 
 QWidget& PhoneBar::bookmark_button() const
 {
     return *m_bookmark_button;
-}
-
-QWidget& PhoneBar::tabs_button() const
-{
-    return *m_tabs_button;
 }
 
 void PhoneBar::showEvent(QShowEvent* event)
