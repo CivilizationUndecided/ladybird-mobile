@@ -93,6 +93,10 @@ pub(crate) struct WheelInput {
     has_gesture_mark: bool,
     /// The gesture of the event, if the compositor has seen it.
     gesture_mark: WheelGestureMark,
+    /// Whether a finger on a touch screen scrolls.
+    has_touch_scroll_velocity: bool,
+    /// How fast that finger was when it lifted, or zero before.
+    touch_scroll_velocity: FloatPoint,
 }
 
 /// The target of the wheel gesture in progress, which the gesture's later wheel events go to without hit testing. The
@@ -243,6 +247,9 @@ impl CompositorContext {
             wheel_gesture_mark: None,
             locked_pointer_movement: None,
             ends_middle_button_scroll: false,
+            touch_scroll_velocity: input
+                .has_touch_scroll_velocity
+                .then_some(input.touch_scroll_velocity),
         };
         self.connection
             .and_then(|connection| {

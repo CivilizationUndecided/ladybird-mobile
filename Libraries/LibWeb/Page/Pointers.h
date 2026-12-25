@@ -91,6 +91,9 @@ struct WheelInput {
     bool has_gesture_mark { false };
     // The gesture of the event, if the compositor has seen it.
     WheelGestureMark gesture_mark {};
+    // MouseEvent::touch_scroll_velocity: whether a finger on a touch screen scrolls, and how fast it was when it lifted.
+    bool has_touch_scroll_velocity { false };
+    Gfx::FloatPoint touch_scroll_velocity {};
 };
 
 // A key that the user pressed or released.
