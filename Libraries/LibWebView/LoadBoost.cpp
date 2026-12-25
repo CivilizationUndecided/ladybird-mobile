@@ -73,10 +73,8 @@ static void set_minimum_utilization_of_process(pid_t pid, u32 utilization)
 static void set_minimum_utilization_of_browser([[maybe_unused]] u32 utilization)
 {
 #if defined(AK_OS_LINUX)
-    set_minimum_utilization_of_process(getpid(), utilization);
     Application::process_manager().for_each_process([&](Process& process) {
-        if (process.pid() != getpid())
-            set_minimum_utilization_of_process(process.pid(), utilization);
+        set_minimum_utilization_of_process(process.pid(), utilization);
     });
 #endif
 }
