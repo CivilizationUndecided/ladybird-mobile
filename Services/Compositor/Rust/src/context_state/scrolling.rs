@@ -1524,6 +1524,9 @@ mod tests {
                 scroll(&mut test, &event, now);
             }
             test.context.advance_elastic_overscroll_rebounds(now);
+            if test.context.has_active_scroll_fling() || test.context.elastic_overscroll_controller.has_rebound() {
+                assert!(test.context.page_glides_or_just_did(now));
+            }
             let stretch = test.context.elastic_overscroll_controller.stretch_of(scroller).y;
             assert!(stretch >= 0.0, "the bounce goes past the edge and not away from it");
             if stretch > 0.0 {
@@ -1544,6 +1547,11 @@ mod tests {
         // A resting finger that lifts starts nothing, and a pull that it holds springs back.
         let pull = finger_step(60.0, ScrollGesturePhase::Ongoing, 0.0);
         test.context.end_scroll_fling();
+        // A finger that comes just too late to stop the page still holds nothing, and a later one does.
+        for (milliseconds, is_recent) in [(150, true), (250, false)] {
+            let landing = now + Duration::from_milliseconds(milliseconds);
+            assert_eq!(test.context.page_glides_or_just_did(landing), is_recent);
+        }
         test.context.note_wheel_event_from_ui(&pull, now);
         let gesture_id = test.context.wheel_gesture_id();
         test.context

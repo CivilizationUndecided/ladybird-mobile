@@ -453,6 +453,8 @@ pub struct ContextState {
     pointer_drag: PointerDrag,
     animated_content_was_under_pointer: bool,
     scroll_fling_controller: ScrollFlingController,
+    // The last frame in which a fling or a rebound moved the page.
+    last_glide_frame_time: Option<MonotonicTime>,
     last_reported_scroll_momentum_step: Option<MouseEvent>,
     reported_scroll_momentum_was_interrupted: bool,
     elastic_overscroll_controller: ElasticOverscrollController,
@@ -578,6 +580,7 @@ impl ContextState {
             pointer_drag: Default::default(),
             animated_content_was_under_pointer: Default::default(),
             scroll_fling_controller: Default::default(),
+            last_glide_frame_time: Default::default(),
             last_reported_scroll_momentum_step: Default::default(),
             reported_scroll_momentum_was_interrupted: Default::default(),
             elastic_overscroll_controller: Default::default(),

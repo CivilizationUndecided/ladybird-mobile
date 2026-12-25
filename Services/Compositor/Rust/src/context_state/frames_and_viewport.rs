@@ -124,6 +124,9 @@ impl ContextState {
     }
 
     pub fn advance_elastic_overscroll_rebounds(&mut self, frame_time: MonotonicTime) -> Option<IntRect> {
+        if self.elastic_overscroll_controller.has_rebound() {
+            self.last_glide_frame_time = Some(frame_time);
+        }
         if !self.elastic_overscroll_controller.advance_rebounds(frame_time) {
             return None;
         }

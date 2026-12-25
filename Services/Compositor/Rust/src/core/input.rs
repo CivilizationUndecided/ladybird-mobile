@@ -134,6 +134,12 @@ impl CompositorCore {
             if event.button == MouseButton::Primary {
                 context.borrow_mut().note_press_of_primary_button(event.id);
             }
+            if is_touch && context.borrow().page_glides_or_just_did(now) {
+                self.host.post_to_presentation(
+                    presentation_id,
+                    compositor_presentation_client::messages::DidTouchGlidingPage { context_id },
+                );
+            }
             let end_event = if is_touch {
                 context.borrow_mut().end_scroll_fling_by_touch(now)
             } else {

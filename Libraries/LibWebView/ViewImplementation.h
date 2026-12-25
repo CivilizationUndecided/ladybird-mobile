@@ -891,6 +891,8 @@ public:
     Function<void(Web::MouseEvent const&, Web::EventResult)> on_finish_handling_mouse_event;
     // A finger on a touch screen pulls the page down with nothing further up to scroll to.
     Function<void()> on_pull_past_top;
+    // A finger on a touch screen landed on a page that glides or springs back, or did so just now.
+    Function<void()> on_touch_gliding_page;
     Function<void(Compositing::PictureInPictureControl)> on_picture_in_picture_control_activated;
     Function<void(Web::DragEvent const&)> on_finish_handling_drag_event;
     Function<void(String const&)> on_test_finish;

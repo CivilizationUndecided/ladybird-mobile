@@ -8,6 +8,9 @@
 
 use super::*;
 
+// A finger meant to stop a page can land just after the page came to rest.
+const GLIDE_IS_RECENT_FOR: Duration = Duration::from_milliseconds(200);
+
 fn wheel_delta_in_css_pixels(event: &MouseEvent) -> FloatPoint {
     FloatPoint {
         x: event.wheel_delta_x as f32,
@@ -297,6 +300,9 @@ impl ContextState {
 
     /// The wheel event of the next step of the fling, which is scrolled by like a wheel event from the UI.
     pub fn take_scroll_fling_step(&mut self, frame_time: MonotonicTime) -> Option<MouseEvent> {
+        if self.has_active_scroll_fling() {
+            self.last_glide_frame_time = Some(frame_time);
+        }
         self.scroll_fling_controller.take_step(frame_time)
     }
     pub fn end_scroll_fling(&mut self) -> Option<MouseEvent> {
@@ -314,6 +320,16 @@ impl ContextState {
                     decision,
                     Some(InputRoutingDecision::NoScrollTarget | InputRoutingDecision::NoScrollNode)
                 ))
+    }
+
+    /// Whether the page glides, springs back, or did so just now. A finger that lands on it then is there to stop it, or
+    /// came too late to, and not to hold what happens to be under it.
+    pub fn page_glides_or_just_did(&self, now: MonotonicTime) -> bool {
+        self.has_active_scroll_fling()
+            || self.elastic_overscroll_controller.has_rebound()
+            || self
+                .last_glide_frame_time
+                .is_some_and(|time| now < time + GLIDE_IS_RECENT_FOR)
     }
 
     /// A finger that lands on the page stops the fling.

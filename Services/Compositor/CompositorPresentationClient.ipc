@@ -13,6 +13,8 @@ endpoint CompositorPresentationClient
     [RustSender] did_consume_input_event(Web::CompositorContextId context_id, u64 event_id) =|
     // A finger on a touch screen pulls the page down with nothing further up to scroll to.
     [RustSender] did_pull_page_past_its_top(Web::CompositorContextId context_id) =|
+    // A finger landed on a page that glides or springs back, or did so just now.
+    [RustSender] did_touch_gliding_page(Web::CompositorContextId context_id) =|
     [RustSender] did_not_dispatch_input_event(Web::CompositorContextId context_id, u64 event_id) =|
     [RustSender] did_dispatch_input_event(Web::CompositorContextId context_id, u64 event_id, bool performed_default_action) =|
     [RustSender] did_update_compositor_layers(Web::CompositorContextId context_id, Compositing::CompositorLayersDescription layers) =|

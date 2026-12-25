@@ -614,6 +614,12 @@ void WebContentPage::did_pull_past_top()
         view().on_pull_past_top();
 }
 
+void WebContentPage::did_touch_gliding_page()
+{
+    if (displays_tab() && view().on_touch_gliding_page)
+        view().on_touch_gliding_page();
+}
+
 void WebContentPage::did_update_compositor_layers(Compositing::CompositorLayersDescription const& layers)
 {
     if (displays_tab())

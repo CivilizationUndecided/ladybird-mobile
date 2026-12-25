@@ -1157,6 +1157,12 @@ void HubConnection::view_pull_past_top(u64 view_id)
         view->on_pull_past_top();
 }
 
+void HubConnection::view_touch_gliding_page(u64 view_id)
+{
+    if (auto* view = RemoteView::find(view_id); view && view->on_touch_gliding_page)
+        view->on_touch_gliding_page();
+}
+
 void HubConnection::view_leave_tooltip_area(u64 view_id)
 {
     if (auto* view = RemoteView::find(view_id); view && view->on_leave_tooltip_area)

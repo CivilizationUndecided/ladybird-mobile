@@ -37,6 +37,8 @@ public:
     void handle_touch_event(QTouchEvent&);
     // A drag that starts at the top of the page and goes on down reloads it.
     void page_is_pulled_past_its_top();
+    // A finger that stops a page in motion is not there to hold anything, however long it rests.
+    void landed_on_gliding_page();
     void did_finish_handling_mouse_event(Web::MouseEvent const&, Web::EventResult);
 
     // Whether the event lifts the finger of a tap, and not of a drag that the page kept for itself.
@@ -104,6 +106,7 @@ private:
     // Where the first finger was lately, also while the page has yet to say whether it keeps the drag.
     QList<Sample> m_samples;
     u64 m_event_time_in_ms { 0 };
+    Optional<u64> m_scroll_end_time_in_ms;
     int m_first_finger { 0 };
     // The other finger of a pinch.
     int m_second_finger { 0 };
@@ -111,6 +114,10 @@ private:
     i32 m_first_pointer_id { 0 };
     i32 m_last_tap_pointer_id { 0 };
     bool m_page_kept_press { false };
+    // The finger landed as the page moved, or just after, so holding it still does nothing.
+    bool m_finger_only_rests { false };
+    // It rested for so long that lifting it is no tap either.
+    bool m_finger_has_rested { false };
     QPointF m_press_position;
     QPointF m_scroll_position;
     Qt::Orientations m_scroll_axes;

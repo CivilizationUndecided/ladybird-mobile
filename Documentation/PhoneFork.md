@@ -14,6 +14,7 @@ the earlier version, with an interface of its own.
   A flicked page glides as on an iPhone, faster after another flick, and stretches and springs back at its edges.
 - **Holding a finger**: on text, selects the word, and more of them as the finger moves, then offers to copy, cut, paste
   and select all. On a link, an image or a video, opens its menu.
+  A finger that lands while the page moves, or right after, only stops it, however long it rests there.
 - **Pages that handle touch themselves**, such as maps, keep their drags, through `preventDefault()` or `touch-action`.
 - **The scrollbar** can be grabbed with a finger while it is shown.
 - **The on-screen keyboard** opens when a field is tapped. Ladybird asks for it by itself by now; the fork makes that

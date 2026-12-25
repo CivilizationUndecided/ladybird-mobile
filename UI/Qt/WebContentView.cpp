@@ -450,6 +450,10 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
         m_touch_gestures.page_is_pulled_past_its_top();
     };
 
+    on_touch_gliding_page = [this] {
+        m_touch_gestures.landed_on_gliding_page();
+    };
+
     on_enter_tooltip_area = [this](auto const& tooltip) {
         m_tooltip_text = tooltip;
     };

@@ -19,6 +19,8 @@ static constexpr double DRAG_START_DISTANCE = 9;
 // A drag this much longer one way than the other scrolls that way only.
 static constexpr double AXIS_LOCK_RATIO = 1.7;
 static constexpr int HOLD_TIME_IN_MS = 450;
+// A finger back on the page this soon after it scrolled still belongs to the scrolling, and holds nothing.
+static constexpr u64 SCROLL_IS_RECENT_FOR_MS = 300;
 // A page that is too busy to say whether it keeps a drag scrolls after this long.
 static constexpr int PAGE_ANSWER_TIMEOUT_IN_MS = 120;
 // A drag from the left or right edge of the page goes back or forward.
@@ -121,6 +123,8 @@ void TouchGestures::finger_pressed(int id, QPointF position)
         note_position_of_first_finger();
         m_context_menu_position = {};
         m_state = State::Pressing;
+        m_finger_only_rests = m_scroll_end_time_in_ms.has_value() && m_event_time_in_ms - *m_scroll_end_time_in_ms <= SCROLL_IS_RECENT_FOR_MS;
+        m_finger_has_rested = false;
         m_hold_timer.start();
         send_touch(Web::MouseEvent::Type::MouseDown, finger);
         return;
@@ -204,6 +208,8 @@ void TouchGestures::finger_lifted(int id)
     switch (m_state) {
     case State::Pressing:
         m_hold_timer.stop();
+        if (m_finger_has_rested)
+            break;
         m_last_tap_pointer_id = finger.pointer_id;
         send_touch(Web::MouseEvent::Type::MouseUp, finger);
         m_view.setFocus(Qt::MouseFocusReason);
@@ -348,8 +354,14 @@ void TouchGestures::page_is_pulled_past_its_top()
     m_pull_to_refresh->pull_to(distance);
 }
 
+void TouchGestures::landed_on_gliding_page()
+{
+    m_finger_only_rests = true;
+}
+
 void TouchGestures::end_scrolling(bool may_fling)
 {
+    m_scroll_end_time_in_ms = m_event_time_in_ms;
     if (exchange(m_pull, Pull::Refused) == Pull::Active && m_pull_to_refresh)
         m_pull_to_refresh->release(may_fling);
     QPointF velocity;
@@ -467,6 +479,11 @@ void TouchGestures::finger_was_held()
         return;
     }
     cancel_touches_of_page();
+    // NB: It can still go on to drag the page.
+    if (m_finger_only_rests) {
+        m_finger_has_rested = true;
+        return;
+    }
     m_view.setFocus(Qt::MouseFocusReason);
     m_state = State::AskingWhatIsHeld;
     send_secondary_click(m_press_position);
