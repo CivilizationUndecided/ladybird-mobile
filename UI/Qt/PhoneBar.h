@@ -31,6 +31,9 @@ public:
 
     PhoneBar(QAction& back_action, QWidget* parent);
 
+    // How much of the bottom of this window is under that strip.
+    static int inset_of(QWidget const& window);
+
     void set_tab_count(int);
     void set_page_is_bookmarked(bool);
 

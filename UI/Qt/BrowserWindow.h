@@ -394,6 +394,7 @@ private:
     void initialize_ladybird_menu();
     void initialize_window_context_menu();
     void initialize_phone_bar();
+    void initialize_site_bar();
 
     void update_chrome_style();
 

@@ -37,6 +37,7 @@
 #include <UI/Qt/PhoneBar.h>
 #include <UI/Qt/PhoneMode.h>
 #include <UI/Qt/Popover.h>
+#include <UI/Qt/SiteApp.h>
 #include <UI/Qt/SiteSettingsPopover.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SuggestionProvider.h>
@@ -380,6 +381,8 @@ void Tab::initialize(Optional<u64> hub_view_id)
         if (m_host_lookup.committed())
             dismiss_host_suggestion();
         m_location_edit->set_url(url);
+        if (auto* site_app = SiteApp::the_if_any())
+            site_app->for_each_window_changed();
     };
 
     m_location_edit->on_navigation = [this](auto input, auto fallback_url, auto destination_kind) {

@@ -281,12 +281,17 @@ bool PhoneBar::eventFilter(QObject* watched, QEvent* event)
 
 // NB: Nothing tells a window which part of it the shell draws over. A window that lacks no more of the screen's height than
 //     the status bar reaches down to the edge of the screen, and is under the strip there.
-void PhoneBar::fit_to_window()
+int PhoneBar::inset_of(QWidget const& window)
 {
     static constexpr int LARGEST_STATUS_BAR_HEIGHT = 44;
-    auto const* screen = window()->screen();
-    auto reaches_edge = screen && screen->geometry().height() - window()->height() <= LARGEST_STATUS_BAR_HEIGHT;
-    auto inset = reaches_edge ? HOME_STRIP_HEIGHT : 0;
+    auto const* screen = window.screen();
+    auto reaches_edge = screen && screen->geometry().height() - window.height() <= LARGEST_STATUS_BAR_HEIGHT;
+    return reaches_edge ? HOME_STRIP_HEIGHT : 0;
+}
+
+void PhoneBar::fit_to_window()
+{
+    auto inset = inset_of(*window());
     layout()->setContentsMargins(0, 0, 0, inset);
     setFixedHeight(HEIGHT + inset);
 }

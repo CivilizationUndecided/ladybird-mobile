@@ -67,6 +67,7 @@ class LadybirdButton;
 class TabBarButton;
 class TabCaptureIndicator;
 class ExtensionSidePanel;
+class SiteBar;
 class TabWidget;
 class WindowControlsReveal;
 
@@ -365,6 +366,7 @@ public:
     PageHost const& page_host() const { return *m_page_host; }
 
     WindowToolbar& toolbar() const { return *m_toolbar; }
+    SiteBar* site_bar() const { return m_site_bar; }
     BookmarksBar& bookmarks_bar() const { return m_bookmarks_bar->bar(); }
     void update_bookmarks_bar_visibility();
 
@@ -443,6 +445,7 @@ private:
     int sidebar_ladybird_button_inset(bool after_window_controls) const;
     bool toolbar_is_in_sidebar() const;
     void update_phone_bar();
+    bool hides_address_for_site_app() const;
     int vertical_tabs_header_spacing() const;
     int minimum_vertical_tabs_expanded_width() const;
     int vertical_tabs_expanded_width() const;
@@ -534,6 +537,8 @@ private:
     QWidget* m_window_controls { nullptr };
     WindowControlsReveal* m_window_controls_reveal { nullptr };
     WindowToolbar* m_toolbar { nullptr };
+    // Only in a browser that is an app made of sites.
+    SiteBar* m_site_bar { nullptr };
     BookmarksBarContainer* m_bookmarks_bar { nullptr };
     QWidget* m_notification_bar_column { nullptr };
     QBoxLayout* m_notification_bar_column_layout { nullptr };

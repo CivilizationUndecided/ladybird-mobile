@@ -41,6 +41,7 @@
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SiteApp.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(AK_OS_MACOS)
@@ -529,6 +530,10 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
         }
         fullscreen_mode().exit(FullscreenMode::ExitInitiatedBy::UI);
     });
+    if (auto* site_app = SiteApp::the_if_any()) {
+        QObject::connect(m_tabs_container, &TabWidget::current_tab_changed, site_app, &SiteApp::for_each_window_changed);
+        initialize_site_bar();
+    }
     QObject::connect(m_tabs_container, &TabWidget::tab_close_requested, this, &BrowserWindow::request_to_close_tab);
     QObject::connect(m_tabs_container->tab_bar(), &QTabBar::tabMoved, this, [this](int, int to) {
         sync_session_tab_order();
@@ -878,6 +883,28 @@ void BrowserWindow::initialize_phone_bar()
         menu.addAction(application.new_private_window_action());
         menu.addAction(application.open_settings_action());
         show_menu_above(menu, button);
+    };
+}
+
+// An app made of sites needs less of a menu than a browser.
+void BrowserWindow::initialize_site_bar()
+{
+    m_tabs_container->site_bar()->on_menu = [this](QWidget& bar) {
+        auto& application = Application::the();
+        QMenu menu(this);
+        if (m_current_tab && m_current_tab->is_loaded()) {
+            menu.addAction(&m_current_tab->view().navigate_forward_action());
+            menu.addAction(application.reload_action());
+            menu.addAction(application.find_in_page_action());
+            add_share_menu(menu, *m_current_tab);
+            menu.addSeparator();
+        }
+        auto zoom_row = MenuZoomRow(menu, *application.zoom_out_action(), *application.reset_zoom_action(), *application.zoom_in_action(), toolbar().zoom_level_action());
+        menu.addAction(&zoom_row);
+        menu.addSeparator();
+        QObject::connect(menu.addAction("Downloads"), &QAction::triggered, application.open_downloads_action(), &QAction::trigger);
+        menu.addAction(application.open_settings_action());
+        show_menu_above(menu, bar);
     };
 }
 
@@ -1363,8 +1390,12 @@ void BrowserWindow::initialize_tab_view(Tab* tab)
     tab->view().on_open_new_view = [this](auto activate_tab, Web::HTML::WebViewHints hints, u64 hub_view_id) {
         if (hints.popup)
             open_popup_window(hints, m_is_private, hub_view_id, *screen());
-        else
-            create_new_tab(activate_tab, hub_view_id);
+        else {
+            auto* opener = SiteApp::the_if_any() ? m_current_tab : nullptr;
+            auto& new_tab = create_new_tab(activate_tab, hub_view_id);
+            if (opener)
+                new_tab.set_tab_to_activate_on_close(opener);
+        }
     };
 }
 

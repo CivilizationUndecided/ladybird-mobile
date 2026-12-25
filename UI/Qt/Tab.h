@@ -86,6 +86,9 @@ class Tab final
     Q_OBJECT
 
 public:
+    // The tab that shows once this one closes, instead of a neighbor.
+    void set_tab_to_activate_on_close(Tab* tab) { m_tab_to_activate_on_close = tab; }
+
     AK_ALLOC_WITH_KMALLOC;
 
     Tab(BrowserWindow* window, Optional<u64> hub_view_id = {});

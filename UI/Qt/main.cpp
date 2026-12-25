@@ -19,6 +19,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/InputMethodModules.h>
+#include <UI/Qt/SiteApp.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(LADYBIRD_QT_HAVE_POSITIONING)
 #    include <UI/Qt/GeolocationProviderQt.h>
@@ -207,6 +208,14 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
         // NB: A request for a regular tab can arrive while a private window is active.
         app->on_new_tab = [&](auto const& urls) {
+            if (auto* site_app = Ladybird::SiteApp::the_if_any(); site_app && app->non_private_window_if_any()) {
+                app->non_private_window_if_any()->bring_to_front();
+                for (auto const& url : urls) {
+                    if (url.scheme().is_one_of("http"sv, "https"sv))
+                        site_app->open_url(url);
+                }
+                return;
+            }
             auto* non_private_window = app->non_private_window_if_any();
             if (!non_private_window) {
                 if (urls.is_empty())
@@ -227,6 +236,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         };
 
         app->on_new_window = [&](auto const& urls, WebView::IsPrivate is_private) {
+            // NB: Started once more without an address, the browser asks for a window.
+            if (auto* window = app->non_private_window_if_any(); window && urls.is_empty() && Ladybird::SiteApp::the_if_any()) {
+                window->bring_to_front();
+                return;
+            }
             if (urls.is_empty())
                 app->open_new_window(is_private);
             else
@@ -236,11 +250,18 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         auto configuration = app->configuration_for_new_window();
 
         // FIXME: On private launch, defer regular session recovery until the user opens a regular window.
-        auto* restored_window = app->restore_previous_session(configuration);
+        // NB: An app made of sites starts at its first one.
+        auto* site_app = Ladybird::SiteApp::the_if_any();
+        auto* restored_window = site_app ? nullptr : app->restore_previous_session(configuration);
 
         if (browser_options.new_window == WebView::NewWindow::Private) {
             app->offer_to_restore_unexpectedly_closed_tabs();
             app->on_new_window(browser_options.urls, WebView::IsPrivate::Yes);
+        } else if (site_app) {
+            auto& window = app->new_window(browser_options.urls, configuration);
+            site_app->set_window(window);
+            for (int i = 0; i < window.tab_count() && i < static_cast<int>(browser_options.urls.size()); ++i)
+                site_app->adopt(*window.tab_at(i), browser_options.urls[i]);
         } else if (restored_window) {
             // A whole restored session replaces the usual startup tab, so only the URLs the user passed open with it.
             // With only pinned tabs restored, the usual startup tabs open after them. A restart passes on the URLs

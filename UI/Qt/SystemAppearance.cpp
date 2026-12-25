@@ -9,6 +9,7 @@
 #include <AK/kmalloc.h>
 #include <LibCore/Environment.h>
 #include <UI/Qt/PhoneMode.h>
+#include <UI/Qt/SiteApp.h>
 #include <UI/Qt/SystemAppearance.h>
 #include <UI/Qt/Theme.h>
 
@@ -184,8 +185,11 @@ void SystemAppearance::watch_kite_settings()
 
 Optional<bool> SystemAppearance::query_monitor_desktop_is_dark()
 {
-    if (is_on_phone() || !is_on_kite())
+    if (!is_on_kite())
         return {};
+    // An app made of sites looks like kite's own apps, which are dark on the phone.
+    if (is_on_phone())
+        return SiteApp::the_if_any() ? Optional<bool> { true } : Optional<bool> {};
     // Without the setting, the desktop is light.
     return kite_setting("desktop_theme") == "dark";
 }

@@ -28,6 +28,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SiteApp.h>
 #if defined(AK_OS_MACOS)
 #    include <UI/Qt/MacWindow.h>
 #endif
@@ -3510,6 +3511,11 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_tab_bar->installEventFilter(this);
 
     m_toolbar = new WindowToolbar(is_private, this);
+    if (auto* site_app = SiteApp::the_if_any()) {
+        m_site_bar = new SiteBar(this);
+        m_site_bar->hide();
+        QObject::connect(site_app, &SiteApp::changed, this, &TabWidget::update_tab_chrome_visibility);
+    }
     m_toolbar->installEventFilter(this);
     m_toolbar->sidebar_footer().installEventFilter(this);
     m_stacked_widget = new QStackedWidget(this);
@@ -4997,6 +5003,8 @@ void TabWidget::rebuild_layout()
         m_vertical_tabs_content->hide();
         m_main_layout->addWidget(m_toolbar);
         m_main_layout->addWidget(&m_toolbar->phone_bar());
+        if (m_site_bar)
+            m_main_layout->addWidget(m_site_bar);
     } else {
         rebuild_layout_for_horizontal_tabs();
         rebuild_page_column();
@@ -5023,12 +5031,23 @@ void TabWidget::phone_mode_changed()
     rebuild_layout();
 }
 
+// An app made of sites shows the address only of pages that are not of its sites.
+bool TabWidget::hides_address_for_site_app() const
+{
+    if (!m_site_bar || !is_on_phone())
+        return false;
+    return !SiteApp::the_if_any()->shows_address_of(current_index() < 0 ? nullptr : tab(current_index()));
+}
+
 void TabWidget::update_phone_bar()
 {
     // The on-screen keyboard takes the lower half of the window. The buttons make room for the page then.
     static constexpr int LEAST_HEIGHT_OF_UPRIGHT_PHONE = 500;
     auto keyboard_is_open = width() < height() ? height() < LEAST_HEIGHT_OF_UPRIGHT_PHONE : width() < LEAST_HEIGHT_OF_UPRIGHT_PHONE;
-    m_toolbar->phone_bar().setVisible(is_on_phone() && m_tab_bar_visible && !keyboard_is_open);
+    auto shows_buttons = is_on_phone() && m_tab_bar_visible && !keyboard_is_open;
+    m_toolbar->phone_bar().setVisible(shows_buttons && !m_site_bar);
+    if (m_site_bar)
+        m_site_bar->setVisible(shows_buttons);
     m_toolbar->phone_bar().set_tab_count(count());
 }
 
@@ -5966,7 +5985,7 @@ void TabWidget::update_tab_chrome_visibility()
     auto show_top_row = m_tab_bar_visible && is_horizontal && !is_on_phone();
     update_phone_bar();
     m_tab_bar_row->setVisible(show_top_row);
-    m_toolbar->setVisible(m_tab_bar_visible);
+    m_toolbar->setVisible(m_tab_bar_visible && !hides_address_for_site_app());
     m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
     m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
     place_sidebar_toggle_in_corner();
