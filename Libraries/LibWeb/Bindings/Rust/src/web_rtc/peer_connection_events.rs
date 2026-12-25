@@ -242,6 +242,7 @@ impl RTCPeerConnection {
             return;
         }
         with_temporary_execution_context(self.realm(), || {
+            self.add_candidate_to_local_description(vm, &message);
             let candidate = message.candidate.as_ref().map(|candidate| {
                 RTCIceCandidate::create(
                     vm,
@@ -268,6 +269,19 @@ impl RTCPeerConnection {
                 },
             ));
         });
+    }
+
+    /// Pages that don't trickle candidates wait for the last one, and then send the local description with all of them.
+    /// https://w3c.github.io/webrtc-pc/#surface-the-candidate
+    fn add_candidate_to_local_description(&self, vm: &Vm, message: &messages::OnIceCandidate) {
+        let slot = if self.pending_local_description.get().is_some() {
+            &self.pending_local_description
+        } else {
+            &self.current_local_description
+        };
+        if let Some(description) = slot.get() {
+            slot.set(Some(description.with_candidate(vm, message)));
+        }
     }
 
     pub(super) fn on_ice_candidate_error(&self) {

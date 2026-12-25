@@ -1818,6 +1818,37 @@ fn parse_session_description(sdp_type: &str, sdp: String) -> Option<RTCSessionDe
     }
 }
 
+/// The transceiver that media belongs to whose source the remote description doesn't declare, or none if it does.
+///
+/// A description with a single media section needn't name the section's SSRC, and gateways to the telephone network
+/// don't. webrtc-rs puts such media on a transceiver it makes up on the spot, and does so again for every further SSRC,
+/// which would leave the receiver that the description is about without any media. One that is made up has no mid.
+/// FIXME: The transceiver that webrtc-rs made up stays on the connection, and gets a section in the offers after this.
+fn transceiver_of_undeclared_track(
+    registry: &Registry,
+    pc_id: u64,
+    transceiver: &webrtc::rtp_transceiver::RTCRtpTransceiver,
+) -> Option<u64> {
+    use webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection;
+    if transceiver.mid().is_some() {
+        return None;
+    }
+    registry
+        .transceivers
+        .iter()
+        .filter(|(_, (owner, declared))| {
+            *owner == pc_id
+                && declared.mid().is_some()
+                && declared.kind() == transceiver.kind()
+                && matches!(
+                    declared.direction(),
+                    RTCRtpTransceiverDirection::Sendrecv | RTCRtpTransceiverDirection::Recvonly
+                )
+        })
+        .map(|(id, _)| *id)
+        .min()
+}
+
 fn wire_pc_events(state: &Arc<State>, pc_id: u64, pc: &Arc<RTCPeerConnection>) {
     let writer = state.writer.clone();
     pc.on_peer_connection_state_change(Box::new(move |s| {
@@ -1911,7 +1942,9 @@ fn wire_pc_events(state: &Arc<State>, pc_id: u64, pc: &Arc<RTCPeerConnection>) {
             if let Some(state) = weak_state.upgrade() {
                 received_audio_writer = state.received_audio_writer.get().cloned();
                 let mut registry = state.registry.lock().await;
-                if let Some((id, _)) = registry
+                if let Some(id) = transceiver_of_undeclared_track(&registry, pc_id, &transceiver) {
+                    transceiver_id = id;
+                } else if let Some((id, _)) = registry
                     .transceivers
                     .iter()
                     .find(|(_, (owner, registered))| *owner == pc_id && Arc::ptr_eq(registered, &transceiver))
@@ -2667,6 +2700,99 @@ mod tests {
             1,
             "peer callbacks must not retain the service"
         );
+    }
+
+    /// The remote end is one like a gateway to the telephone network: its description has a single media section, and
+    /// doesn't say which SSRC it sends under.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn audio_of_an_undeclared_source_belongs_to_the_transceiver_of_its_section() {
+        use crate::ipc::ClientMessage;
+        use webrtc::api::media_engine::MIME_TYPE_OPUS;
+        use webrtc::media::Sample;
+        use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
+        use webrtc::track::track_local::TrackLocal;
+
+        let (state, renderer) = new_state(NetworkAccess::Allowed);
+        command(
+            &state,
+            Server::CreatePeerConnection {
+                pc_id: 1,
+                configuration: CONFIG.to_owned().into(),
+            },
+        )
+        .await;
+        command(&state, Server::AddAudioTrack { pc_id: 1, sender_id: 7 }).await;
+        let local = find_pc(&state, 1).await.unwrap();
+        let remote = crate::peer::build_default_api()
+            .unwrap()
+            .new_peer_connection(RTCConfiguration::default())
+            .await
+            .unwrap();
+        let track = Arc::new(TrackLocalStaticSample::new(
+            RTCRtpCodecCapability {
+                mime_type: MIME_TYPE_OPUS.to_owned(),
+                clock_rate: 48000,
+                channels: 2,
+                ..Default::default()
+            },
+            "audio".to_owned(),
+            "stream".to_owned(),
+        ));
+        remote
+            .add_track(Arc::clone(&track) as Arc<dyn TrackLocal + Send + Sync>)
+            .await
+            .unwrap();
+
+        let offer = local.create_offer(None).await.unwrap();
+        local.set_local_description(offer.clone()).await.unwrap();
+        remote.set_remote_description(offer).await.unwrap();
+        let answer = remote.create_answer(None).await.unwrap();
+        let mut gathered = remote.gathering_complete_promise().await;
+        remote.set_local_description(answer).await.unwrap();
+        let _ = gathered.recv().await;
+        let undeclared: String = remote
+            .local_description()
+            .await
+            .unwrap()
+            .sdp
+            .split_inclusive('\n')
+            .filter(|line| {
+                !["a=ssrc", "a=msid", "a=extmap"]
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+            })
+            .collect();
+        assert!(!undeclared.contains("ssrc"));
+        assert_eq!(apply_description(&state, 1, "answer", undeclared, false).await, None);
+
+        let sender = tokio::spawn(async move {
+            loop {
+                let sample = Sample {
+                    data: vec![0xf8, 0xff, 0xfe].into(),
+                    duration: Duration::from_millis(20),
+                    ..Default::default()
+                };
+                let _ = track.write_sample(&sample).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        let announced = tokio::time::timeout(
+            Duration::from_secs(20),
+            tokio::task::spawn_blocking(move || {
+                loop {
+                    if let Ok(ClientMessage::OnTrack(message)) = receive(&renderer) {
+                        return message.transceiver_id;
+                    }
+                }
+            }),
+        )
+        .await
+        .expect("no track was announced")
+        .unwrap();
+        sender.abort();
+        remote.close().await.unwrap();
+        local.close().await.unwrap();
+        assert_eq!(announced, 7);
     }
 
     #[tokio::test(flavor = "multi_thread")]
