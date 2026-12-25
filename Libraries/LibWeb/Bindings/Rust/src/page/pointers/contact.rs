@@ -1003,8 +1003,9 @@ impl Pointers {
             if !is_allowed && !is_canceled {
                 pointer.suppress_mouse_events_and_click();
             }
-            page_keeps_touch = pointer.page_keeps_touch(
+            page_keeps_touch = self.page_keeps_touch(
                 vm,
+                pointer,
                 touch_target,
                 touch_event_type,
                 is_allowed,
