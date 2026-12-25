@@ -593,6 +593,37 @@ fn add_rtpmap_lines_for_static_payload_types(sdp: &str) -> String {
     result
 }
 
+/// https://www.rfc-editor.org/rfc/rfc8842#section-5.1
+/// Gives every media section the DTLS role that the description has for the whole session.
+///
+/// webrtc-rs only looks for it in the media sections. Without it, both ends can come to wait for the other's handshake.
+fn copy_session_setup_to_media_sections(sdp: &str) -> String {
+    let is_setup = |line: &&str| line.starts_with("a=setup:");
+    let mut sections: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in sdp.split_inclusive('\n') {
+        if line.starts_with("m=") {
+            sections.push(Vec::new());
+        }
+        sections.last_mut().unwrap().push(line);
+    }
+    let Some(setup) = sections[0].iter().copied().find(is_setup).map(str::trim_end) else {
+        return sdp.to_owned();
+    };
+    let line_ending = if sdp.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut result = sections[0].concat();
+    for section in &sections[1..] {
+        result.push_str(&section.concat());
+        if !section.iter().any(|line| is_setup(line)) {
+            if !result.ends_with('\n') {
+                result.push_str(line_ending);
+            }
+            result.push_str(setup);
+            result.push_str(line_ending);
+        }
+    }
+    result
+}
+
 /// Answers a request to create a peer connection, and returns what to create it with if it may be.
 async fn begin_peer_connection(
     state: &State,
@@ -1634,7 +1665,9 @@ async fn apply_description(
     let sdp = if is_local {
         sdp
     } else {
-        add_rtpmap_lines_for_static_payload_types(&remove_unusable_candidates(&sdp))
+        copy_session_setup_to_media_sections(&add_rtpmap_lines_for_static_payload_types(&remove_unusable_candidates(
+            &sdp,
+        )))
     };
     let extracted_candidates = if !is_local {
         extract_candidate_lines(&sdp)
@@ -2793,6 +2826,81 @@ mod tests {
         remote.close().await.unwrap();
         local.close().await.unwrap();
         assert_eq!(announced, 7);
+    }
+
+    /// Whether a connection comes up with an answer from an end that waits for our handshake, changed by `edit`.
+    async fn connects_to_a_passive_answerer(edit: impl Fn(&str) -> String) -> bool {
+        use webrtc::api::{APIBuilder, media_engine::MediaEngine, setting_engine::SettingEngine};
+        use webrtc::dtls_transport::dtls_role::DTLSRole;
+        use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
+
+        let (state, _renderer) = new_state(NetworkAccess::Allowed);
+        command(
+            &state,
+            Server::CreatePeerConnection {
+                pc_id: 1,
+                configuration: CONFIG.to_owned().into(),
+            },
+        )
+        .await;
+        command(&state, Server::AddAudioTrack { pc_id: 1, sender_id: 7 }).await;
+        let local = find_pc(&state, 1).await.unwrap();
+        let mut media = MediaEngine::default();
+        media.register_default_codecs().unwrap();
+        let mut settings = SettingEngine::default();
+        settings.set_answering_dtls_role(DTLSRole::Server).unwrap();
+        let remote = APIBuilder::new()
+            .with_media_engine(media)
+            .with_setting_engine(settings)
+            .build()
+            .new_peer_connection(RTCConfiguration::default())
+            .await
+            .unwrap();
+
+        let offer = local.create_offer(None).await.unwrap();
+        local.set_local_description(offer.clone()).await.unwrap();
+        remote.set_remote_description(offer).await.unwrap();
+        let answer = remote.create_answer(None).await.unwrap();
+        let mut gathered = remote.gathering_complete_promise().await;
+        remote.set_local_description(answer).await.unwrap();
+        let _ = gathered.recv().await;
+        let answer = remote.local_description().await.unwrap().sdp;
+        assert!(answer.contains("a=setup:passive"));
+        assert_eq!(apply_description(&state, 1, "answer", edit(&answer), false).await, None);
+
+        let connected = tokio::time::timeout(Duration::from_secs(8), async {
+            while local.connection_state() != RTCPeerConnectionState::Connected {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .is_ok();
+        remote.close().await.unwrap();
+        local.close().await.unwrap();
+        connected
+    }
+
+    #[test]
+    fn a_media_section_keeps_its_own_handshake_role() {
+        let copied = super::copy_session_setup_to_media_sections;
+        assert_eq!(
+            copied("v=0\r\na=setup:passive\r\nm=audio\r\na=mid:0\r\nm=video\r\na=setup:active\r\nm=audio"),
+            "v=0\r\na=setup:passive\r\nm=audio\r\na=mid:0\r\na=setup:passive\r\nm=video\r\na=setup:active\r\n\
+             m=audio\r\na=setup:passive\r\n"
+        );
+        for unchanged in ["", "v=0\n", "v=0\nm=audio\na=setup:active\nm=video\n"] {
+            assert_eq!(copied(unchanged), unchanged);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_handshake_role_may_be_given_for_the_whole_session() {
+        assert!(connects_to_a_passive_answerer(str::to_owned).await);
+        let for_the_session = |sdp: &str| {
+            let without = sdp.replace("a=setup:passive\r\n", "");
+            without.replacen("m=audio", "a=setup:passive\r\nm=audio", 1)
+        };
+        assert!(connects_to_a_passive_answerer(for_the_session).await);
     }
 
     #[tokio::test(flavor = "multi_thread")]
