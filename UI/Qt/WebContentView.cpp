@@ -1522,8 +1522,17 @@ void WebContentView::update_input_panel()
         return;
 
     auto wants_panel = wants_input_panel(input_method_state());
-    if (exchange(m_focused_field_wants_input_panel, wants_panel) != wants_panel)
-        QGuiApplication::inputMethod()->setVisible(wants_panel);
+    if (exchange(m_focused_field_wants_input_panel, wants_panel) == wants_panel)
+        return;
+
+    // NB: On Wayland, Qt looks at whether the focus object accepts text only when it hears of another focus object. The
+    //     view is the focus object for every field of its page, so without this the compositor hears neither of a field
+    //     that gets the focus nor of one that loses it.
+    if (auto* window_handle = window()->windowHandle()) {
+        emit window_handle->focusObjectChanged(nullptr);
+        emit window_handle->focusObjectChanged(this);
+    }
+    QGuiApplication::inputMethod()->setVisible(wants_panel);
 }
 
 // Asks for the input panel when a click leaves a field that wants one focused, as a native text field does on each
@@ -1534,13 +1543,7 @@ void WebContentView::show_input_panel_for_click()
 {
     if (!hasFocus() || !qApp->autoSipEnabled() || !wants_input_panel(input_method_state()))
         return;
-    // NB: On Wayland, Qt looks at whether the focus object accepts text only when it hears of another focus object. The
-    //     view usually has the focus before the click makes it accept text, so without this the compositor ignores the
-    //     request for the panel until some other text field, such as the address bar, has had the focus.
-    if (auto* window_handle = window()->windowHandle(); window_handle && !QGuiApplication::inputMethod()->isVisible()) {
-        emit window_handle->focusObjectChanged(nullptr);
-        emit window_handle->focusObjectChanged(this);
-    }
+    update_input_panel();
     QGuiApplication::inputMethod()->show();
 }
 

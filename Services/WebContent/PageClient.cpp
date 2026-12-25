@@ -1371,6 +1371,8 @@ void PageClient::page_did_middle_click_link(Web::HTML::PreparedNavigationDescrip
 void PageClient::page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document& document)
 {
     clear_pending_dom_mutations();
+    // NB: The field that had the focus went with the old document, and nothing says so until the new one has a focus.
+    page_did_change_input_method_context();
     m_has_reported_first_paint = false;
     m_has_reported_first_contentful_paint = false;
     update_viewport_fit_scale();
@@ -1388,6 +1390,8 @@ void PageClient::page_did_change_active_document_in_top_level_browsing_context(W
 
 void PageClient::page_did_change_active_document_in_child_navigable(Web::DOM::Document& document)
 {
+    page_did_change_input_method_context();
+
     // An iframe's document logs to the tab's console too.
     // NB: Only an active document has its console read, so a document gets one when it becomes active, and the many
     //     documents that never do (such as those DOMParser creates) never incur one.
