@@ -225,7 +225,6 @@ impl ElasticOverscrollController {
     pub fn end_gesture(&mut self, now: MonotonicTime) {
         self.release_held_by_fingers(now);
         self.step_velocity_tracker.reset();
-        self.touch_lift_velocity = None;
     }
 
     pub fn forget(&mut self) {
