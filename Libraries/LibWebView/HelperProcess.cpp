@@ -16,6 +16,7 @@
 #include <CameraServer/SandboxPolicy.h>
 #include <Compositor/SandboxPolicy.h>
 #include <ImageDecoder/SandboxPolicy.h>
+#include <LibCore/Environment.h>
 #include <LibCore/ElapsedTimer.h>
 #include <LibCore/File.h>
 #include <LibCore/Process.h>
@@ -510,7 +511,8 @@ ErrorOr<NonnullRefPtr<AudioServerControlClient>> launch_audio_server_process(u64
     auto const& browser_options = WebView::Application::browser_options();
 
     Vector<ByteString> arguments;
-    if (browser_options.headless_mode.has_value())
+    // A page without a window can still be a phone call: whoever starts the browser for one asks for the real devices.
+    if (browser_options.headless_mode.has_value() && Core::Environment::get("LADYBIRD_HEADLESS_AUDIO"sv) != "1"sv)
         arguments.append("--headless"sv);
 
     return launch_server_process_for<AudioServerControlClient>(owner_child_id, is_private, "ladybird-audio"sv, arguments, AudioServer::sandbox_policy());

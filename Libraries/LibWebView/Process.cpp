@@ -146,6 +146,9 @@ Vector<ByteString> Process::helper_process_environment(ProcessType type)
     static constexpr Array audio_names {
         "PULSE_RUNTIME_PATH"sv,
         "PULSE_SERVER"sv,
+        // Which devices, when it is not the default ones (a page that is a phone call).
+        "PULSE_SINK"sv,
+        "PULSE_SOURCE"sv,
     };
     // PipeWire's library reads these to find its daemon, and the Browser uses them to decide which daemon the camera
     // clients may connect to.
