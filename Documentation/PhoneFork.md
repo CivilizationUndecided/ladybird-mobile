@@ -49,6 +49,13 @@ windows return to the phone (`UI/Qt/PhoneMode.h`). There it is also light or dar
 are reloaded. `LADYBIRD_MOBILE=0` in the environment says that the browser starts on a monitor, so that its first page is
 the desktop version too. `LADYBIRD_FRAME_TIMING=1` logs each frame the compositor finishes.
 
+## An app made of sites
+
+With `LADYBIRD_SITE_APP` in the environment, the browser is an app made of the sites that the file it names lists
+(`UI/Qt/SiteApp.h` describes it). On the phone's screen, a row of these sites takes the place of the address field and the
+buttons, and each has a tab of its own. The address shows for pages of other hosts. kite's Social Hub uses it, with a
+profile of its own (`--profile-path`).
+
 ## Calls in a page without a window
 
 The phone's Phone app makes Google Voice calls through a page that `--headless=manual` shows to nobody. With
