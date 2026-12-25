@@ -76,6 +76,7 @@ private:
     void cancel();
 
     void begin_scrolling();
+    void end_history_swipe(QPointF);
     void scroll_to(QPointF);
     void end_scrolling(bool may_fling);
     void note_position_of_first_finger();
@@ -104,6 +105,8 @@ private:
     QList<Sample> m_samples;
     u64 m_event_time_in_ms { 0 };
     int m_first_finger { 0 };
+    // The other finger of a pinch.
+    int m_second_finger { 0 };
     i32 m_next_pointer_id { 2 };
     i32 m_first_pointer_id { 0 };
     i32 m_last_tap_pointer_id { 0 };

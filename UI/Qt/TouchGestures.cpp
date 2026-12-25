@@ -142,6 +142,7 @@ void TouchGestures::finger_pressed(int id, QPointF position)
         cancel_touches_of_page();
     else
         return;
+    m_second_finger = id;
     begin_pinch();
 }
 
@@ -196,6 +197,9 @@ void TouchGestures::finger_lifted(int id)
     if (m_state == State::Pinching)
         send_pinch_step();
     m_fingers.erase(iterator);
+    // These are up to the first finger alone.
+    if (id != m_first_finger && (m_state == State::SwipingThroughHistory || m_state == State::SelectingText))
+        return;
 
     switch (m_state) {
     case State::Pressing:
@@ -216,16 +220,15 @@ void TouchGestures::finger_lifted(int id)
         m_fingers.remove(id);
         if (m_state == State::Scrolling)
             end_scrolling(true);
+        else
+            end_history_swipe(finger.position);
         break;
     case State::Scrolling:
         end_scrolling(true);
         break;
-    case State::SwipingThroughHistory: {
-        auto distance = finger.position.x() - m_press_position.x();
-        if (std::abs(distance) >= HISTORY_SWIPE_DISTANCE && (distance > 0) == (m_press_position.x() < m_view.width() / 2.0))
-            m_view.traverse_the_history_by_delta(distance > 0 ? -1 : 1);
+    case State::SwipingThroughHistory:
+        end_history_swipe(finger.position);
         break;
-    }
     case State::SelectingText:
         // NB: The release of a press is a click to the page, which the user did not ask for, so the press is canceled.
         send_mouse(Web::MouseEvent::Type::MouseCancel, finger.position, Web::UIEvents::MouseButton::None, Web::UIEvents::MouseButton::None, 0);
@@ -307,6 +310,13 @@ void TouchGestures::begin_scrolling()
     m_state = State::Scrolling;
     m_pull = m_scroll_axes == Qt::Vertical && moved.y() > 0 && is_on_phone() ? Pull::NotYet : Pull::Refused;
     scroll_to(position);
+}
+
+void TouchGestures::end_history_swipe(QPointF position)
+{
+    auto distance = position.x() - m_press_position.x();
+    if (std::abs(distance) >= HISTORY_SWIPE_DISTANCE && (distance > 0) == (m_press_position.x() < m_view.width() / 2.0))
+        m_view.traverse_the_history_by_delta(distance > 0 ? -1 : 1);
 }
 
 void TouchGestures::scroll_to(QPointF position)
@@ -395,14 +405,12 @@ QPointF TouchGestures::velocity_of_first_finger() const
 
 double TouchGestures::distance_between_fingers() const
 {
-    auto fingers = m_fingers.values();
-    return length(fingers[0].position - fingers[1].position);
+    return length(m_fingers.value(m_first_finger).position - m_fingers.value(m_second_finger).position);
 }
 
 QPointF TouchGestures::middle_of_fingers() const
 {
-    auto fingers = m_fingers.values();
-    return (fingers[0].position + fingers[1].position) / 2;
+    return (m_fingers.value(m_first_finger).position + m_fingers.value(m_second_finger).position) / 2;
 }
 
 void TouchGestures::begin_pinch()
