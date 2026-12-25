@@ -8,6 +8,7 @@
 //! Bindings/Rust/src/ui_events and Bindings/Rust/src/page/pointers.
 
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::css::css_pixels::CssPixelPoint;
 use crate::css::element_states;
@@ -366,6 +367,18 @@ pub fn link_reached_by_click(cx: impl OnMainThread, click_target: &NodeCell) -> 
 pub fn middle_press_may_scroll(cx: impl OnMainThread, node: &NodeCell) -> bool {
     let (main_thread, node) = main_thread_and_node(cx, node);
     press_targets::middle_press_may_scroll(&main_thread, node)
+}
+
+static IS_ON_PHONE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the page is on a phone's own screen, where the main pointer is a finger, which C++ says.
+pub fn is_on_phone() -> bool {
+    IS_ON_PHONE.load(Ordering::Relaxed)
+}
+
+/// See [`is_on_phone`].
+pub fn set_is_on_phone(is_on_phone: bool) {
+    IS_ON_PHONE.store(is_on_phone, Ordering::Relaxed);
 }
 
 /// See [`press_targets::touch_action_keeps_drag_from_browser`].

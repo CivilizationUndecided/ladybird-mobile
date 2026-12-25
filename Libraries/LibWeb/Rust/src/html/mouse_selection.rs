@@ -44,6 +44,7 @@ use crate::html::focus::{
 use crate::html::hyperlink::{creates_a_hyperlink, publish_image_map_areas_if_needed};
 use crate::html::input_state::{self, INPUT_FACT_HAS_SELECTABLE_TEXT};
 use crate::html::key_input::{InputEventsTarget, InputEventsTargetKind, active_input_events_target};
+use crate::html::pointer_input;
 use crate::html::press_targets::{
     context_menu_url_token, is_inside_button, is_inside_non_editable_draggable_element, is_middle_click_paste_target,
     select_for_press,
@@ -1907,6 +1908,17 @@ fn chrome_metrics(zoom_level: f64) -> FfiChromeMetrics {
     // So we can still use device_pixels_per_css_pixel transforms at paint time.
     let inverse_zoom = CssPixels::nearest_value_for(1.0 / zoom_level);
     let scaled = |zoom_invariant: i64| CssPixels::from_integer(zoom_invariant) * inverse_zoom;
+    if pointer_input::is_on_phone() {
+        return FfiChromeMetrics {
+            scroll_thumb_min_length: scaled(48),
+            scroll_thumb_padding_thin: scaled(2),
+            scroll_thumb_thickness_thin: scaled(8),
+            scroll_thumb_thickness: scaled(16),
+            scroll_gutter_thickness: scaled(20),
+            resize_gripper_size: scaled(12),
+            resize_gripper_padding: scaled(2),
+        };
+    }
     FfiChromeMetrics {
         scroll_thumb_min_length: scaled(24),
         scroll_thumb_padding_thin: scaled(2),

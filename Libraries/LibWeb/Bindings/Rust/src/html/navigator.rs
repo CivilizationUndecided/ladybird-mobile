@@ -19,6 +19,7 @@ use libhttp_rust::header::Header;
 use libhttp_rust::header_list::HeaderList;
 use libjs_rust::api::{Gc, MarkedVec, NativeFunctionSourceSyntax, Realm, StackFrameSyntax, Trace, Vm, utf16_formatted};
 use liburl_rust::origin::Origin;
+use libweb_rust::html::pointer_input;
 use libwebcommon_rust::fetch::cors::is_cors_safelisted_request_header;
 
 use crate::bindings::callback::CallbackFunction;
@@ -648,22 +649,15 @@ impl Navigator {
     }
 }
 
-/// Whether the browser is on a phone's own screen, which C++ says.
-static IS_ON_PHONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 #[unsafe(no_mangle)]
 pub extern "C" fn web_html_set_is_on_phone(is_on_phone: bool) {
-    IS_ON_PHONE.store(is_on_phone, std::sync::atomic::Ordering::Relaxed);
+    pointer_input::set_is_on_phone(is_on_phone);
 }
 
 /// The maximum number of simultaneous touch contacts that the device supports.
 pub(crate) fn maximum_touch_points() -> i32 {
     // FIXME: Ask the UI process what the touch screen supports.
-    if IS_ON_PHONE.load(std::sync::atomic::Ordering::Relaxed) {
-        10
-    } else {
-        0
-    }
+    if pointer_input::is_on_phone() { 10 } else { 0 }
 }
 
 /// Makes the two strings that a script reads to tell engines apart, and that no navigator attribute covers, follow the
